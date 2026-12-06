@@ -1,22 +1,41 @@
-# PingFlow TCP
+<h1 align="center">PingFlow TCP</h1>
 
-**测你的真实体验，而不只是线路指标。**
+<h3 align="center">测你的真实体验，而不只是线路指标。</h3>
+<h3 align="center">Measure your experience, not just the network.</h3>
 
-**Measure your experience, not just the network.**
+<p align="center">
+  测速节点再快，也不代表你的连接快；大小包探测正常，也不代表后续交互稳定。
+</p>
 
-测速节点再快，也不代表你的连接快；大小包探测正常，也不代表后续交互稳定。
+<p align="center">
+  Fast benchmark nodes do not guarantee a fast connection to you.<br>
+  Healthy small and large probes do not guarantee a responsive TCP flow.
+</p>
 
-Fast benchmark nodes do not guarantee a fast connection to you. Healthy small and large probes do not guarantee a responsive TCP flow.
+<p align="center">
+  PingFlow TCP 是一款轻量级、零第三方 Python 依赖的网络诊断工具。<br>
+  在自己的设备与 VPS 之间持续进行 TCP 请求—响应测试，对比建连和连接内交互延迟，帮助发现早期及间歇性卡顿。
+</p>
 
-PingFlow TCP 是一款轻量级、零第三方 Python 依赖的网络诊断工具。在自己的设备与 VPS 之间持续进行 TCP 请求—响应测试，对比建连和连接内交互延迟，帮助发现早期及间歇性卡顿。
+<p align="center">
+  PingFlow TCP is a lightweight, dependency-free Python diagnostic tool.<br>
+  Run a continuous TCP request-response test between your own device and VPS, compare handshake and established-flow latency, and uncover early or intermittent stalls.
+</p>
 
-PingFlow TCP is a lightweight, dependency-free Python diagnostic tool. Run a continuous TCP request-response test between your own device and VPS, compare handshake and established-flow latency, and uncover early or intermittent stalls.
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/lostornot/pingflow-tcp/releases">Releases</a>
+</p>
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Releases](https://github.com/lostornot/pingflow-tcp/releases)
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB" alt="Python 3.8+">
+  <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-536174" alt="Linux and macOS">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green" alt="MIT"></a>
+  <a href="https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml"><img src="https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
+</p>
 
-![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-3776AB) ![Linux and macOS](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-536174) [![MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE) [![Tests](https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml/badge.svg)](https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml)
-
-![Traditional carrier-node benchmarks versus the actual device-to-VPS path; illustrative data](docs/assets/your-path.svg)
+<p align="center">
+  <img src="docs/assets/your-path.svg" alt="Traditional carrier-node benchmarks versus the actual device-to-VPS path; illustrative data">
+</p>
 
 ## Why PingFlow?
 
