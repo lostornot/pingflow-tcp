@@ -65,7 +65,10 @@ If the connect median is 50 ms but the established-flow median is 170 ms, the tw
 | ICMP ping | ICMP round-trip time | No |
 | TCP ping | TCP connection timing | Not in a conventional connect probe |
 | iPerf3 | Throughput and bandwidth | Not its primary purpose |
+| [TcpQuality (TQ)](https://github.com/ibsgss/TcpQuality) | Multi-ISP TCP probing, routing and optional throughput/retransmission tests | Not the primary measurement in its standard SYN-probe mode |
 | **PingFlow TCP** | **TCP connection timing and established-flow RTT** | **Yes, with tail-latency statistics** |
+
+**TcpQuality vs. PingFlow:** TQ is useful for surveying a VPS across predefined carrier and regional targets, including SYN probes with configurable IP packet sizes. PingFlow instead lets you test your own client-to-VPS path using repeated application-data echoes inside one established TCP connection, reporting P50/P95/P99 and slow-sample rate. TQ's optional throughput and international TCP retransmission tests offer additional diagnostics; PingFlow does not currently report TCP retransmission counters. The tools are complementary, and their packet-size and latency measurements are not directly interchangeable.
 
 PingFlow is complementary to iPerf3 and is not affiliated with the ESnet iPerf project.
 
