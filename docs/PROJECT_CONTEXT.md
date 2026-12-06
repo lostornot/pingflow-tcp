@@ -7,6 +7,8 @@ request-response exchanges inside an established TCP connection feel much
 slower. PingFlow TCP provides a reproducible way to compare those two phases
 without requiring a third-party runtime dependency.
 
+The project is motivated by two practical gaps: predefined carrier benchmark nodes may not reflect the user's own device-to-VPS path, and healthy small/large standalone probes may miss early or intermittent stalls within a sustained TCP flow. The positioning is **Measure your experience, not just the network.** The client/server duration-based workflow is analogous to iPerf3, but measures sequential echo latency instead of throughput. For early-echo diagnosis, `--warmup 0 -v` includes the first measured echo after protocol negotiation; it does not isolate individual TCP segments or negotiation latency.
+
 The core question is:
 
 > After a TCP connection is established, how long does one small request and
