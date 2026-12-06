@@ -1,34 +1,62 @@
 # PingFlow TCP
 
-**TCP Ping 明明很快，为什么实际使用还是很卡？**
+**测你的真实体验，而不只是线路指标。**
 
-**Your TCP ping is fast. Why does your connection still feel slow?**
+**Measure your experience, not just the network.**
 
-PingFlow TCP 是一款轻量级、零第三方 Python 依赖的网络诊断工具。它对比 TCP 建连耗时和长连接内真实请求—响应延迟，帮助发现传统 Ping 容易忽略的长尾卡顿。
+测速节点再快，也不代表你的连接快；大小包探测正常，也不代表后续交互稳定。
 
-PingFlow TCP is a lightweight, dependency-free Python network diagnostic tool that compares TCP connection latency with request-response RTT over an established TCP connection, exposing tail latency that conventional ping can miss.
+Fast benchmark nodes do not guarantee a fast connection to you. Healthy small and large probes do not guarantee a responsive TCP flow.
+
+PingFlow TCP 是一款轻量级、零第三方 Python 依赖的网络诊断工具。在自己的设备与 VPS 之间持续进行 TCP 请求—响应测试，对比建连和连接内交互延迟，帮助发现早期及间歇性卡顿。
+
+PingFlow TCP is a lightweight, dependency-free Python diagnostic tool. Run a continuous TCP request-response test between your own device and VPS, compare handshake and established-flow latency, and uncover early or intermittent stalls.
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [Releases](https://github.com/lostornot/pingflow-tcp/releases)
 
 ![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-3776AB) ![Linux and macOS](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-536174) [![MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE) [![Tests](https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml/badge.svg)](https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml)
 
-![TCP handshake versus persistent TCP request-response latency; illustrative data, not a benchmark](docs/assets/latency-comparison.svg)
+![Traditional carrier-node benchmarks versus the actual device-to-VPS path; illustrative data](docs/assets/your-path.svg)
 
 ## 为什么需要 PingFlow？
 
-- **VPS 选型与验收：** 不只看握手延迟，还看连接内的小型请求交互是否稳定。
-- **网络故障诊断：** 找出中位数正常但 P95 / P99 很高的长尾卡顿。
-- **IPv4 / IPv6 对比：** 使用相同的负载和测试方法比较两种网络路径。
+### 1. 测自己的路径，而不是别人的测速成绩
+
+VPS 到预设运营商节点很快，不代表它与你所在地区、运营商和设备之间的连接也快。不同端点可能经过不同路由，遇到不同拥塞。PingFlow 把使用者放进测试链路：在自己的设备运行客户端，在 VPS 运行服务端。
+
+### 2. 测持续交互，而不是单次探测
+
+有时候，小包、大包的独立探测结果都很好，但真正建立 TCP 连接后，第一次、第二次应用数据交互，甚至后续某一次交互仍可能卡顿。问题不只是包的大小，还可能与连接内交互的时序有关。
+
+![大小包独立探测与同一条 TCP 长连接内连续交互对比；早期和间歇性卡顿为示意](docs/assets/continuous-flow.svg)
+
+PingFlow 借鉴 iPerf3 的客户端—服务端、持续一段时间进行测试的思路，但不以打满带宽为目标。它每次只发送一个请求，等待完整回显，再继续下一次交互。默认连续测试 20 秒，每秒展示平均和最大 RTT，结束时统计 P95/P99 等长尾指标。
+
+如果怀疑连接初期存在卡顿，可以这样测试：
+
+```sh
+pingflow -c VPS_IP --warmup 0 --sizes 32,1300 -v
+```
+
+关闭默认的三次预热，将协议协商后的第一次回显纳入测量，并显示逐次交互结果。这里测量的是完整应用层请求—响应，并非逐个 TCP 包，不能单独定位字面意义上的第一、第二个 TCP 段或协议协商耗时；需要逐包归因时，应结合抓包。
+
+![TCP 握手与持久连接内请求响应延迟对比；示例数据，非实测](docs/assets/latency-comparison.svg)
+
+### 适用场景
+
+- **VPS 选型与验收：** 从自己真正会使用的设备和网络出发测试。
+- **排查偶发卡顿：** 不只看握手和中位数，关注连续交互与长尾。
+- **IPv4 / IPv6 对比：** 采用一致的应用负载和测试参数。
 
 它不是 ICMP Ping，也不测带宽；它与 iPerf3 互补，而不是替代 iPerf3。
 
-| 工具 | 主要测量对象 |
-| --- | --- |
-| ICMP Ping | ICMP 往返延迟 |
-| TCP Ping | TCP 建连耗时 |
-| iPerf3 | 吞吐量及带宽 |
-| [TcpQuality（TQ）](https://github.com/ibsgss/TcpQuality) | 全国三网多节点 TCP 探测、回程识别及可选测速/重传测试 |
-| **PingFlow TCP** | **TCP 建连 + 持久连接内请求响应 RTT、P95/P99 和长尾** |
+| 工具 | 主要测量对象 | 典型测量视角 |
+| --- | --- | --- |
+| ICMP Ping | ICMP 往返延迟 | 可达性与路径延迟 |
+| TCP Ping | TCP 建连耗时 | 连接建立阶段 |
+| iPerf3 | 持续吞吐量及带宽 | 两个指定端点的传输能力 |
+| [TcpQuality（TQ）](https://github.com/ibsgss/TcpQuality) | 全国三网多节点 TCP 探测、回程识别及可选测速/重传测试 | VPS 与运营商测速节点的线路视角 |
+| **PingFlow TCP** | **TCP 建连 + 长连接内连续请求响应 RTT、P95/P99 和长尾** | **自己的设备与 VPS 之间的交互延迟** |
 
 **TQ 与 PingFlow 的区别：** TQ 更适合快速了解 VPS 到各地区、各运营商的线路质量，标准探测使用 SYN，支持指定 IP 包长；PingFlow 则更适合在自己的客户端与 VPS 之间，直接测量已建立 TCP 长连接内的应用数据回显延迟，并统计 P50、P95、P99 和慢样本比例。TQ 还提供可选测速及国际互联重传测试，而 PingFlow 目前不直接提供 TCP 重传计数。两者互补，IP 包长与应用负载大小、SYN 探测延迟与请求响应 RTT 不能直接等同。
 

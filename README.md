@@ -1,28 +1,52 @@
 # PingFlow TCP
 
-**TCP Ping 明明很快，为什么实际使用还是很卡？**
+**测你的真实体验，而不只是线路指标。**
 
-**Your TCP ping is fast. Why does your connection still feel slow?**
+**Measure your experience, not just the network.**
 
-PingFlow TCP 是一款轻量级、零第三方 Python 依赖的网络诊断工具。它对比 TCP 建连耗时和长连接内真实请求—响应延迟，帮助发现传统 Ping 容易忽略的长尾卡顿。
+测速节点再快，也不代表你的连接快；大小包探测正常，也不代表后续交互稳定。
 
-PingFlow TCP is a lightweight, dependency-free Python network diagnostic tool that compares TCP connection latency with request-response RTT over an established TCP connection, exposing tail latency that conventional ping can miss.
+Fast benchmark nodes do not guarantee a fast connection to you. Healthy small and large probes do not guarantee a responsive TCP flow.
+
+PingFlow TCP 是一款轻量级、零第三方 Python 依赖的网络诊断工具。在自己的设备与 VPS 之间持续进行 TCP 请求—响应测试，对比建连和连接内交互延迟，帮助发现早期及间歇性卡顿。
+
+PingFlow TCP is a lightweight, dependency-free Python diagnostic tool. Run a continuous TCP request-response test between your own device and VPS, compare handshake and established-flow latency, and uncover early or intermittent stalls.
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [Releases](https://github.com/lostornot/pingflow-tcp/releases)
 
 ![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-3776AB) ![Linux and macOS](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-536174) [![MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE) [![Tests](https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml/badge.svg)](https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml)
 
-![TCP handshake versus persistent TCP request-response latency; illustrative data, not a benchmark](docs/assets/latency-comparison.svg)
+![Traditional carrier-node benchmarks versus the actual device-to-VPS path; illustrative data](docs/assets/your-path.svg)
 
 ## Why PingFlow?
 
-A low TCP handshake time does not guarantee a responsive established connection. A VPS can look fast in a ping test yet stall during interactive traffic.
+### 1. Your path, not someone else's benchmark
+
+A good result to a predefined carrier node does not guarantee a good result from your own ISP, location or device. Routing and congestion can differ between endpoints. PingFlow puts you in the test: run the client on your actual device and the server on your VPS.
+
+### 2. Test the flow, not just a snapshot
+
+Small and large standalone probes may both look healthy, yet the first few application-data exchanges or a later exchange inside an established connection can stall. Packet size alone does not tell the whole story: the order and timing of exchanges matter too.
+
+![Standalone probes versus sequential request-response exchanges, including illustrative early and intermittent stalls](docs/assets/continuous-flow.svg)
+
+Like iPerf3, PingFlow uses a client/server test over a sustained period, but instead of saturating the link to measure throughput, it sends one request at a time and waits for the full echo. The default 20-second test shows per-second average/max RTT, and the final report exposes tail latency with P95/P99.
+
+For suspected startup delays, run:
+
+```sh
+pingflow -c VPS_IP --warmup 0 --sizes 32,1300 -v
+```
+
+This includes the first measured echo after protocol negotiation and prints individual samples. The default three warm-up exchanges are excluded from RTT statistics. PingFlow measures complete application exchanges, not individual TCP packets; it cannot isolate the literal first or second TCP segment or separately time protocol negotiation. Use packet captures when packet-level attribution is needed.
+
+![TCP handshake versus persistent TCP request-response latency; illustrative data, not a benchmark](docs/assets/latency-comparison.svg)
 
 Use PingFlow to:
 
-- **Evaluate VPS and network paths:** compare handshake timing with actual small request-response exchanges.
-- **Diagnose intermittent stalls:** inspect median, P95, P99, maximum latency and slow-sample rate.
-- **Compare IPv4 and IPv6:** run identical tests with explicit address-family selection and payload sizes.
+- **Choose or evaluate a VPS:** test from the device and network you will actually use.
+- **Diagnose stalls:** compare handshake timing with sequential exchange latency and look beyond the median.
+- **Compare IPv4 and IPv6:** use identical application payloads and test settings.
 
 ## Quick start
 
@@ -60,13 +84,13 @@ If the connect median is 50 ms but the established-flow median is 170 ms, the tw
 
 ## How it compares
 
-| Tool | Primary measurement | Established TCP request-response RTT |
+| Tool | Primary measurement | Typical viewpoint |
 | --- | --- | --- |
-| ICMP ping | ICMP round-trip time | No |
-| TCP ping | TCP connection timing | Not in a conventional connect probe |
-| iPerf3 | Throughput and bandwidth | Not its primary purpose |
-| [TcpQuality (TQ)](https://github.com/ibsgss/TcpQuality) | Multi-ISP TCP probing, routing and optional throughput/retransmission tests | Not the primary measurement in its standard SYN-probe mode |
-| **PingFlow TCP** | **TCP connection timing and established-flow RTT** | **Yes, with tail-latency statistics** |
+| ICMP ping | ICMP round-trip time | Reachability and path latency |
+| TCP ping | TCP connection timing | Connection establishment |
+| iPerf3 | Sustained throughput and bandwidth | Capacity between chosen endpoints |
+| [TcpQuality (TQ)](https://github.com/ibsgss/TcpQuality) | Multi-ISP TCP probing, routing and optional throughput/retransmission tests | Carrier-node and VPS route survey |
+| **PingFlow TCP** | **Connect RTT + sequential established-flow request-response RTT, P95/P99** | **Interactive latency on your chosen device-to-VPS path** |
 
 **TcpQuality vs. PingFlow:** TQ is useful for surveying a VPS across predefined carrier and regional targets, including SYN probes with configurable IP packet sizes. PingFlow instead lets you test your own client-to-VPS path using repeated application-data echoes inside one established TCP connection, reporting P50/P95/P99 and slow-sample rate. TQ's optional throughput and international TCP retransmission tests offer additional diagnostics; PingFlow does not currently report TCP retransmission counters. The tools are complementary, and their packet-size and latency measurements are not directly interchangeable.
 
