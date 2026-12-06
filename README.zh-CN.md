@@ -27,7 +27,10 @@ PingFlow TCP is a lightweight, dependency-free Python network diagnostic tool th
 | ICMP Ping | ICMP 往返延迟 |
 | TCP Ping | TCP 建连耗时 |
 | iPerf3 | 吞吐量及带宽 |
+| [TcpQuality（TQ）](https://github.com/ibsgss/TcpQuality) | 全国三网多节点 TCP 探测、回程识别及可选测速/重传测试 |
 | **PingFlow TCP** | **TCP 建连 + 持久连接内请求响应 RTT、P95/P99 和长尾** |
+
+**TQ 与 PingFlow 的区别：** TQ 更适合快速了解 VPS 到各地区、各运营商的线路质量，标准探测使用 SYN，支持指定 IP 包长；PingFlow 则更适合在自己的客户端与 VPS 之间，直接测量已建立 TCP 长连接内的应用数据回显延迟，并统计 P50、P95、P99 和慢样本比例。TQ 还提供可选测速及国际互联重传测试，而 PingFlow 目前不直接提供 TCP 重传计数。两者互补，IP 包长与应用负载大小、SYN 探测延迟与请求响应 RTT 不能直接等同。
 
 > **安全提示：** 服务端没有身份认证或加密。仅在测试期间允许可信客户端访问 TCP 39001；测试结束后停止服务并撤销临时防火墙规则。不要长期暴露公网。
 
