@@ -1,15 +1,21 @@
+import csv
 import hashlib
 import json
 import os
+import re
 import runpy
 import shutil
 import signal
 import socket
+import socketserver
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -176,6 +182,129 @@ class PingFlowIntegrationTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 2)
         self.assertIn("size must be between", completed.stderr)
 
+    def test_tcp_info_and_raw_exports(self):
+        port = unused_port(socket.AF_INET, "127.0.0.1")
+        with tempfile.TemporaryDirectory() as directory, ServerProcess("-4", "127.0.0.1", port):
+            raw = os.path.join(directory, "run.json")
+            csv_path = os.path.join(directory, "run.csv")
+            html = os.path.join(directory, "report.html")
+            label = "</script><script>alert(1)</script>"
+            completed = subprocess.run([
+                sys.executable, PINGFLOW, "-c", "127.0.0.1", "-p", str(port),
+                "-n", "4", "-S", "32", "--connect-count", "1", "--warmup", "1",
+                "--tcp-info", "--chart", "--label", label,
+                "--json-file", raw, "--csv", csv_path, "--html", html,
+            ], capture_output=True, text=True, timeout=10)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn("peak scale", completed.stdout)
+            self.assertIn("retrans C/S=", completed.stdout)
+            self.assertIn("CWND=", completed.stdout)
+            with open(raw, encoding="utf-8") as file:
+                doc = json.load(file)
+            run = doc["results"][0]
+            self.assertEqual(run["label"], label)
+            flow = run["flow"]
+            self.assertEqual(flow["tcp"]["server_protocol"], 2)
+            self.assertEqual(flow["reconnects"], 0)
+            self.assertEqual(len(flow["samples"]), 4)
+            for sample in flow["samples"]:
+                self.assertEqual(sample["connection"], 1)
+                self.assertLessEqual(sample["started_s"], sample["ended_s"])
+                self.assertGreaterEqual(sample["server_observed_to_s"], sample["ended_s"])
+                if sys.platform == "darwin" or sys.platform.startswith("linux"):
+                    for side in ("client", "server"):
+                        self.assertGreaterEqual(sample["tcp"][side]["srtt_ms"], 0)
+                        self.assertGreater(sample["tcp"][side]["cwnd_bytes"], 0)
+            with open(csv_path, encoding="utf-8", newline="") as file:
+                rows = list(csv.DictReader(file))
+            self.assertEqual([row["phase"] for row in rows], ["connect"] + ["flow"] * 4)
+            self.assertEqual(rows[1]["rtt_ms"], str(flow["samples"][0]["rtt_ms"]))
+            with open(html, encoding="utf-8") as file:
+                report = file.read()
+            self.assertNotIn(label, report)
+            self.assertIn("\\u003c/script", report)
+            self.assertIn("Download SVG", report)
+            compare = os.path.join(directory, "compare.html")
+            subprocess.run([sys.executable, PINGFLOW, "--report", raw, raw, "--html", compare], check=True, timeout=10)
+            with open(compare, encoding="utf-8") as file:
+                block = file.read().split('<script id="data" type="application/json">', 1)[1].split("</script>", 1)[0]
+            self.assertEqual(len(json.loads(block)["series"]), 2)
+
+    def test_v2_reconnect_resets_server_baseline_and_preserves_echo_on_telemetry_error(self):
+        module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
+        recv_exact = module["recv_exact"]
+
+        class ScriptedServer(socketserver.BaseRequestHandler):
+            def handle(self):
+                try:
+                    hello = recv_exact(self.request, 13)
+                except OSError:
+                    return  # The connect-only probe closes without a hello.
+                if hello != b"PINGFLOW\x02\x00\x00\x00\x20":
+                    return
+                self.server.flows += 1
+                baseline = 100 * self.server.flows
+                self.request.sendall(b"OK\x02" + struct.pack("!QQQ", baseline, 3000, 5000))
+                for step in (1, 2):
+                    self.request.sendall(recv_exact(self.request, 32))
+                    if recv_exact(self.request, 1) != b"\x01":
+                        return
+                    if self.server.flows == 1 and step == 2:
+                        return  # Echo succeeded but its server snapshot was lost.
+                    self.request.sendall(struct.pack("!QQQ", baseline + step * 2, 4000, 6000))
+
+        result = self.client_against_handler(ScriptedServer, sample_count=4)
+        flow = result["flow"]
+        self.assertEqual(result["completed_samples"], 4)
+        self.assertEqual(flow["reconnects"], 1)
+        self.assertEqual(flow["tcp"]["telemetry_errors"], 1)
+        self.assertEqual(flow["tcp"]["server"]["retransmissions"], 6)
+        self.assertEqual(flow["tcp"]["server"]["observed_samples"], 3)
+        rows = flow["samples"]
+        self.assertEqual([row["tcp"]["server"]["retransmissions"] for row in rows], [2, None, 2, 2])
+        self.assertEqual([row["reconnect"] for row in rows], [False, False, True, False])
+
+    def test_v2_client_falls_back_to_v1_echo(self):
+        module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
+        recv_exact = module["recv_exact"]
+
+        class LegacyServer(socketserver.BaseRequestHandler):
+            def handle(self):
+                try:
+                    if recv_exact(self.request, 13) != b"PINGFLOW\x01\x00\x00\x00\x20":
+                        return
+                    self.request.sendall(b"OK\x01")
+                    while True:
+                        self.request.sendall(recv_exact(self.request, 32))
+                except OSError:
+                    return
+
+        result = self.client_against_handler(LegacyServer, sample_count=2)
+        self.assertEqual(result["completed_samples"], 2)
+        self.assertEqual(result["flow"]["reconnects"], 0)
+        tcp = result["flow"]["tcp"]
+        self.assertEqual(tcp["server_protocol"], 1)
+        self.assertIsNone(tcp["server"]["retransmissions"])
+        if sys.platform == "darwin" or sys.platform.startswith("linux"):
+            self.assertEqual(tcp["client"]["observed_samples"], 2)
+
+    def client_against_handler(self, handler, sample_count):
+        with socketserver.TCPServer(("127.0.0.1", 0), handler) as server:
+            server.flows = 0
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                completed = subprocess.run([
+                    sys.executable, PINGFLOW, "-c", "127.0.0.1", "-p", str(server.server_address[1]),
+                    "-n", str(sample_count), "-S", "32", "--connect-count", "1", "--warmup", "0",
+                    "--tcp-info", "--raw", "-J",
+                ], capture_output=True, text=True, timeout=10)
+            finally:
+                server.shutdown()
+                thread.join(timeout=3)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        return json.loads(completed.stdout)["results"][0]
+
     def test_version(self):
         completed = subprocess.run(
             [sys.executable, PINGFLOW, "--version"],
@@ -183,7 +312,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.2.0")
+        self.assertEqual(completed.stdout.strip(), "PingFlow 0.3.0")
 
     def test_default_payload_is_1300_bytes(self):
         module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
@@ -338,6 +467,29 @@ class PingFlowIntegrationTests(unittest.TestCase):
                 process.communicate(timeout=3)
 
 
+class TCPInfoTests(unittest.TestCase):
+    def test_linux_and_darwin_units_and_missing_counter(self):
+        module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
+        sock = Mock()
+        linux = bytearray(104)
+        struct.pack_into("=I", linux, 16, 1460)
+        struct.pack_into("=I", linux, 68, 1200)
+        struct.pack_into("=I", linux, 80, 10)
+        struct.pack_into("=I", linux, 100, 3)
+        sock.getsockopt.return_value = linux
+        with patch.object(sys, "platform", "linux"):
+            self.assertEqual(module["read_tcp_info"](sock), (3, 1200, 14600))
+        darwin = bytearray(112)
+        struct.pack_into("=I", darwin, 24, 14600)
+        struct.pack_into("=I", darwin, 44, 2)
+        struct.pack_into("=Q", darwin, 104, 3)
+        with patch.object(sys, "platform", "darwin"):
+            sock.getsockopt.return_value = darwin
+            self.assertEqual(module["read_tcp_info"](sock), (3, 2000, 14600))
+            sock.getsockopt.return_value = darwin[:104]
+            self.assertEqual(module["read_tcp_info"](sock), (None, 2000, 14600))
+
+
 class InstallerTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("curl"), "curl is unavailable")
     def test_cdn_runner_from_stdin(self):
@@ -346,6 +498,12 @@ class InstallerTests(unittest.TestCase):
             shutil.copyfile(PINGFLOW, released_program)
             with open(CDN_RUNNER, "r", encoding="utf-8") as runner_file:
                 runner = runner_file.read()
+            # The production runner points to an immutable release, while this
+            # fixture serves the executable from the current source checkout.
+            with open(released_program, "rb") as program_file:
+                checksum = hashlib.sha256(program_file.read()).hexdigest()
+            runner = re.sub(r'^EXPECTED_SHA256="[a-f0-9]{64}"$',
+                            'EXPECTED_SHA256="{}"'.format(checksum), runner, flags=re.M)
 
             environment = os.environ.copy()
             environment["PINGFLOW_CDN_BASE"] = "file://{}".format(release_dir)
@@ -360,7 +518,7 @@ class InstallerTests(unittest.TestCase):
             )
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.2.0")
+        self.assertEqual(completed.stdout.strip(), "PingFlow 0.3.0")
 
     @unittest.skipUnless(shutil.which("curl"), "curl is unavailable")
     def test_run_mode_from_stdin(self):
@@ -389,7 +547,7 @@ class InstallerTests(unittest.TestCase):
             )
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.2.0")
+        self.assertEqual(completed.stdout.strip(), "PingFlow 0.3.0")
 
 
 if __name__ == "__main__":

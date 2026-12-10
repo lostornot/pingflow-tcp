@@ -11,7 +11,7 @@ slow or has a long tail.
 
 - Public repository: `lostornot/pingflow-tcp`
 - Command: `pingflow`
-- Current release: `v0.2.0`
+- Version targeted by this source: `v0.3.0`
 - Implementation: one executable Python file using only the standard library
 - Supported runtime: Python 3.8 or newer on Linux and macOS
 
@@ -52,6 +52,11 @@ treating the failure as a code defect.
 - Keep `-n/--count` as a fixed-sample alternative to `-t/--time`, and keep
   `-v` for per-sample output.
 - Keep TCP connect RTT and established request-response RTT separate.
+- Keep default v1 echoes compatible with released clients and servers. Keep
+  v2 TCP-info queries outside the measured echo RTT, report unavailable data
+  as missing, and reset retransmission baselines on each new connection.
+- Keep exported HTML usable offline and distinguish retransmission observation
+  windows from exact packet timings.
 - Use `-S/--size` as the primary single application-payload option; retain
   `-l/--length` for compatibility and `--sizes` for multiple payload sizes.
 - Preserve Python-standard-library-only operation unless the user explicitly

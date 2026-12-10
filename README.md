@@ -111,7 +111,7 @@ If the connect median is 50 ms but the established-flow median is 170 ms, the tw
 | [TcpQuality (TQ)](https://github.com/ibsgss/TcpQuality) | Multi-ISP TCP probing, routing and optional throughput/retransmission tests | Carrier-node and VPS route survey |
 | **PingFlow TCP** | **Connect RTT + sequential established-flow request-response RTT, P95/P99** | **Interactive latency on your chosen device-to-VPS path** |
 
-**TcpQuality vs. PingFlow:** TQ is useful for surveying a VPS across predefined carrier and regional targets, including SYN probes with configurable IP packet sizes. PingFlow instead lets you test your own client-to-VPS path using repeated application-data echoes inside one established TCP connection, reporting P50/P95/P99 and slow-sample rate. TQ's optional throughput and international TCP retransmission tests offer additional diagnostics; PingFlow does not currently report TCP retransmission counters. The tools are complementary, and their packet-size and latency measurements are not directly interchangeable.
+**TcpQuality vs. PingFlow:** TQ is useful for surveying a VPS across predefined carrier and regional targets, including SYN probes with configurable IP packet sizes. PingFlow instead lets you test your own client-to-VPS path using repeated application-data echoes inside one established TCP connection, reporting P50/P95/P99 and slow-sample rate. TQ offers optional throughput and international TCP retransmission tests. PingFlow can record endpoint retransmissions alongside echo latency on the connection under test. The tools are complementary, and their packet-size and latency measurements are not directly interchangeable.
 
 PingFlow is complementary to iPerf3 and is not affiliated with the ESnet iPerf project.
 
@@ -122,6 +122,8 @@ PingFlow is complementary to iPerf3 and is not affiliated with the ESnet iPerf p
 - IPv4 and IPv6 support, including dual-stack server operation.
 - Configurable payload (1300 bytes by default), duration, count, timeout and pacing.
 - One-second average/max progress reports; optional raw sample output.
+- Opt-in TCP retransmissions, SRTT, congestion window and reconnect counts.
+- Terminal RTT chart, raw JSON/CSV, and standalone HTML comparison with SVG export.
 - Single Python executable, standard library only; TCP_NODELAY enabled by default.
 
 ## Install (optional)
@@ -154,6 +156,22 @@ Start the installed server with `pingflow -s`. By default it listens on IPv4 and
 The addresses above are documentation examples. Replace them with a server you control. An IPv6 literal does not need brackets or an address-family flag. For hostnames, the system resolver's preferred address is used unless a family is explicitly requested.
 
 Use `-S/--size` for a single application payload size, or `--sizes` for multiple sizes. `-l/--length` remains a compatibility alias. `-t/--time` and `-n/--count` are mutually exclusive; `-i/--interval` adds an optional delay between exchanges.
+
+### Compare runs with TCP telemetry
+
+Start a v0.3.0 or newer server with `pingflow -s`, then record each run:
+
+```sh
+pingflow -c 203.0.113.10 -S 32 -t 60 -i 1 --tcp-info --chart \
+  --label VPS-A --json-file a.json --csv a.csv
+pingflow -c 203.0.113.20 -S 32 -t 60 -i 1 --tcp-info --chart \
+  --label VPS-B --json-file b.json --csv b.csv
+pingflow --report a.json b.json --html comparison.html
+```
+
+Open `comparison.html` in a browser. Select runs, zoom into the elapsed-time axis, and inspect the red retransmission markers for each endpoint's SRTT, congestion window and retransmission count. **Download SVG** saves the visible chart. A single run can write HTML directly with `--html PATH`. Use `-J --raw` for per-attempt JSON on standard output.
+
+The server snapshot adds a serial round trip after each echo, outside the measured RTT. Server deltas span adjacent snapshots and may include control traffic between echoes. A missing snapshot is shown as `n/a` or an empty value. A new client can fall back to the v1 echo protocol with client-side metrics. Raw files include endpoint addresses.
 
 ## Measurement methodology and limitations
 

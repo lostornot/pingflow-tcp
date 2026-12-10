@@ -90,7 +90,7 @@ loss.
   `SHA256SUMS`.
 - Continuous integration covers Linux and macOS with Python 3.8 and 3.12.
 
-## Current milestone
+## Stable baseline
 
 Version `v0.2.0` includes:
 
@@ -114,18 +114,28 @@ Version `v0.2.0` includes:
 - interactive output uses one-second request/response windows and a compact
   two-line final summary with unambiguous measurement names.
 
-## Unreleased changes
+## Version v0.3.0
 
 - Added a minimal jsDelivr-backed `i` entrypoint for shorter VPS and local
   download-and-run commands that do not require user-side GitHub access.
+- Added opt-in TCP telemetry over a v2 protocol. The v1 echo protocol remains
+  the default, and a v2 client can fall back to v1 with local metrics. Linux and
+  macOS counters are read at each endpoint and normalized to ms and bytes.
+- A v2 client reads its kernel counters before and after the echo. It polls the
+  server after completing the echo, outside the request-response RTT timer.
+  Server deltas span adjacent snapshots, so they can include control traffic.
+  A missing snapshot yields an unknown delta, even when the echo succeeded.
+  Reconnects establish a fresh baseline on the replacement socket.
+- Raw JSON and CSV include per-attempt samples. A terminal peak chart and
+  self-contained HTML report highlight RTT alongside observed retransmissions.
+  Reports compare runs on an elapsed-time axis and export the current chart as SVG.
 
 ## Possible next steps
 
-- Add supported-platform `TCP_INFO` reporting for retransmission counters.
-- Add machine-readable per-sample output for capture correlation.
 - Consider a system service installer only if persistent server operation
   becomes a real use case.
-- Add protocol compatibility tests before changing the on-wire version.
+- Consider tighter isolation of server-side echo retransmissions if an
+  application-level observation window proves too coarse in practice.
 
 These are roadmap ideas, not commitments. Preserve the small, dependency-free
 diagnostic core.
