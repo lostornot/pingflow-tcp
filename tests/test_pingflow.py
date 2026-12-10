@@ -314,7 +314,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.3.0")
+        self.assertEqual(completed.stdout.strip(), "PingFlow 0.4.0")
 
     def test_default_client_enables_both_payloads_and_reports(self):
         module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
@@ -630,7 +630,7 @@ class InstallerTests(unittest.TestCase):
             )
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.3.0")
+        self.assertEqual(completed.stdout.strip(), "PingFlow 0.4.0")
 
     @unittest.skipUnless(shutil.which("curl"), "curl is unavailable")
     def test_run_mode_from_stdin(self):
@@ -659,7 +659,7 @@ class InstallerTests(unittest.TestCase):
             )
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.3.0")
+        self.assertEqual(completed.stdout.strip(), "PingFlow 0.4.0")
 
 
 if __name__ == "__main__":

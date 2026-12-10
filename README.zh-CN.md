@@ -86,7 +86,7 @@ pingflow -c VPS_IP --warmup 0 --sizes 32,1300 -v
 - 分别报告 TCP 建连 RTT 与已建立连接内的 request-response RTT
 - 同时支持 IPv4 与 IPv6
 - 一个服务端进程可同时监听 `0.0.0.0` 和 `[::]`
-- 开发版默认测试 32 B 和 1300 B，也支持自定义负载大小
+- 默认测试 32 B 和 1300 B，也支持自定义负载大小
 - 默认每种负载测试 20 秒，每秒显示一次区间结果和 RTT 峰值曲线
 - 报告 min、median、p95、p99、max、长尾率和失败率
 - 默认启用 `TCP_NODELAY`
@@ -95,7 +95,7 @@ pingflow -c VPS_IP --warmup 0 --sizes 32,1300 -v
 
 ## 快速开始：一行下载并运行
 
-无需预先安装，也无需 `sudo`。下面的短入口通过 jsDelivr 下载 PingFlow v0.3.0 并
+无需预先安装，也无需 `sudo`。下面的短入口通过 jsDelivr 下载固定版本的 PingFlow 并
 校验 SHA-256（入口脚本本身来自 main，执行前可先查看 [源码](i)），用户侧下载过程不需要连接 GitHub。
 
 在 VPS 上一行下载并启动服务端：
@@ -177,7 +177,7 @@ pingflow -c 203.0.113.10
 pingflow -c 2001:db8::10
 ```
 
-开发版不指定 `-S/--size` 或 `--sizes` 时，按顺序测试 **32 B 和 1300 B**。
+不指定 `-S/--size` 或 `--sizes` 时，按顺序测试 **32 B 和 1300 B**。
 指定单一负载大小：
 
 ```bash
@@ -263,11 +263,11 @@ pingflow --help
 
 ### 一键测评与对比报告
 
-以下命令使用仓库中的开发版 `./pingflow`。在每台 VPS 上运行 `./pingflow -s`，客户端只需传入目标地址：
+在每台 VPS 上运行 `pingflow -s`，客户端只需传入目标地址：
 
 ```bash
-./pingflow -c 203.0.113.10
-./pingflow -c 203.0.113.10,203.0.113.20,2001:db8::10
+pingflow -c 203.0.113.10
+pingflow -c 203.0.113.10,203.0.113.20,2001:db8::10
 ```
 
 最多同时测 8 个目标，每个目标内部串行测 32 B 和 1300 B。所有线路使用同一个计时起点。终端显示最近 40 个区间的 RTT 峰值和双端重传增量。结束时会在 `pingflow-reports/` 下新建一个时间戳目录，保存 `report.html`、`chart.svg`、`samples.json` 和 `samples.csv`。个别目标失败时，报告仍会保存其他目标的结果。
@@ -296,19 +296,19 @@ Linux 使用 `TCP_INFO`，macOS 使用 `TCP_CONNECTION_INFO`。`-i 1` 会在每�
 增量的样本。悬停、点按或使用方向键查看对应 RTT、双端重传、SRTT 和 CWND。
 **Download SVG** 导出当前可见的线路及时间范围。高密度序列在图中保留代表点，完整记录可在原始文件中查看。
 
-`--no-tcp-info`、`--no-chart`、`--no-report` 可分别关闭对应默认功能。`--output-dir` 指定报告根目录。`--html`、`--svg`、`--json-file`、`--csv` 可指定各文件路径。`-J` 保留机器可读输出，只有指定存档目录或具体文件时才写盘。`-J --raw` 在标准输出中附带原始样本。仍可用 `./pingflow --report a.json b.json --html comparison.html --svg comparison.svg` 合并历史测试。
+`--no-tcp-info`、`--no-chart`、`--no-report` 可分别关闭对应默认功能。`--output-dir` 指定报告根目录。`--html`、`--svg`、`--json-file`、`--csv` 可指定各文件路径。`-J` 保留机器可读输出，只有指定存档目录或具体文件时才写盘。`-J --raw` 在标准输出中附带原始样本。仍可用 `pingflow --report a.json b.json --html comparison.html --svg comparison.svg` 合并历史测试。
 
 ### 长连接与带宽一起测
 
-带宽模式使用独立安装的 [iperf3](https://software.es.net/iperf/)，客户端和 VPS 均需安装。基础模式仍只需要 Python。VPS 上运行 `./pingflow -s --full` 同时启动回显和 iperf3，或运行 `./pingflow -s --speed` 只启动 iperf3。已有 iperf3 服务端也可以直接使用。默认回显使用 TCP 39001，iperf3 使用 TCP 和 UDP 5201。测试时只向可信客户端开放所需端口，完成后停止服务并撤销临时防火墙规则。
+带宽模式使用独立安装的 [iperf3](https://software.es.net/iperf/)，客户端和 VPS 均需安装。基础模式仍只需要 Python。VPS 上运行 `pingflow -s --full` 同时启动回显和 iperf3，或运行 `pingflow -s --speed` 只启动 iperf3。已有 iperf3 服务端也可以直接使用。默认回显使用 TCP 39001，iperf3 使用 TCP 和 UDP 5201。测试时只向可信客户端开放所需端口，完成后停止服务并撤销临时防火墙规则。
 
 | 客户端命令 | 测试内容 | 单地址默认用时 |
 | --- | --- | --- |
-| `./pingflow -c VPS_IP` | TCP 建连、32 B 和 1300 B 长连接 | 约 40 秒，加上建连和预热 |
-| `./pingflow -c VPS_IP --full` | 先测连接质量，再测带宽 | 约 100 秒，加上建连和预热 |
-| `./pingflow -c VPS_IP --speed` | 仅测带宽 | 约 60 秒，加上建连开销 |
+| `pingflow -c VPS_IP` | TCP 建连、32 B 和 1300 B 长连接 | 约 40 秒，加上建连和预热 |
+| `pingflow -c VPS_IP --full` | 先测连接质量，再测带宽 | 约 100 秒，加上建连和预热 |
+| `pingflow -c VPS_IP --speed` | 仅测带宽 | 约 60 秒，加上建连开销 |
 
-带宽阶段按 TCP 单流、TCP 八流、UDP 单流的顺序进行。每项分别测上传和下载，默认每个方向 10 秒。`--full` 会先完成所有目标的长连接基线，再逐台、逐方向跑带宽，避免测流量和 RTT 时争抢同一条链路。
+使用上面的一行启动命令时，可在服务端和客户端命令末尾添加 `--full` 或 `--speed`。带宽阶段按 TCP 单流、TCP 八流、UDP 单流的顺序进行。每项分别测上传和下载，默认每个方向 10 秒。`--full` 会先完成所有目标的长连接基线，再逐台、逐方向跑带宽，避免测流量和 RTT 时争抢同一条链路。
 
 UDP 每个方向默认按对应方向 TCP 八流接收吞吐的 80% 发包。八流结果不可用时采用单流结果，两者都不可用时跳过该方向的 UDP。`--udp-rate 150M` 可为双向指定速率，`--speed-time 5` 可把每个带宽阶段缩短到 5 秒。仅测带宽时也可用 `-t` 设置阶段时长。`--iperf-port` 可修改端口。
 
@@ -357,7 +357,7 @@ UDP 每个方向默认按对应方向 TCP 八流接收吞吐的 80% 发包。八
 回显服务端只接受 PingFlow 协议，payload 上限为 1 MiB，且响应大小与请求
 大小相同。UDP 测试使用单独的 iperf3 监听服务。
 
-服务端保留 v1 回显协议。开发版客户端默认优先协商 v2，`--no-tcp-info` 可强制使用 v1。v2 保留同样
+服务端保留 v1 回显协议。客户端默认优先协商 v2，`--no-tcp-info` 可强制使用 v1。v2 保留同样
 的回显负载格式，在握手时附带首份快照，并在每次回显收完后接受一个字节的查询，
 返回定长快照。服务端在协商完成后使用同一条连接提供回显和快照。
 

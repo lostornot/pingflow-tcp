@@ -69,7 +69,7 @@ loss.
   compatibility alias, while `--sizes` runs multiple payload sizes.
 - A payload size is the number of application bytes sent and echoed per
   exchange, not a guaranteed TCP segment or IP packet size.
-- The development client tests both 32 bytes and 1300 bytes by default.
+- The client tests both 32 bytes and 1300 bytes by default.
 - Warm-up exchanges are excluded from reported statistics.
 - The default enables `TCP_NODELAY`.
 - Reports include min, median, p95, p99, max, slow-sample rate, failures, and
@@ -129,7 +129,7 @@ Version `v0.2.0` includes:
   self-contained HTML report highlight RTT alongside observed retransmissions.
   Reports compare runs on an elapsed-time axis and export the current chart as SVG.
 
-## Development workflow
+## Version v0.4.0
 
 - `-c` accepts comma-separated targets. Up to eight targets run concurrently,
   while each target runs its address-family and payload cases in order. Raw

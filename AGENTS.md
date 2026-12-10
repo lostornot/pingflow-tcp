@@ -11,7 +11,7 @@ slow or has a long tail.
 
 - Public repository: `lostornot/pingflow-tcp`
 - Command: `pingflow`
-- Current release: `v0.3.0`
+- Version targeted by this source: `v0.4.0`
 - Implementation: one executable Python file using only the standard library
 - Supported runtime: Python 3.8 or newer on Linux and macOS
 

@@ -85,7 +85,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- 
 curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- -c VPS_IP
 ```
 
-Replace `VPS_IP` with your VPS address or hostname. The foreground server listens on TCP 39001 by default; press Ctrl+C when finished. The runner downloads PingFlow v0.3.0, verifies its SHA-256 and runs it without installing it. The bootstrap script is fetched from the main branch; review [its source](i) before running it if desired. No sudo is needed for the runner itself.
+Replace `VPS_IP` with your VPS address or hostname. The foreground server listens on TCP 39001 by default; press Ctrl+C when finished. The runner downloads a pinned release of PingFlow, verifies its SHA-256 and runs it without installing it. The bootstrap script is fetched from the main branch; review [its source](i) before running it if desired. No sudo is needed for the runner itself.
 
 ## What the results look like
 
@@ -120,7 +120,7 @@ PingFlow is complementary to iPerf3 and is not affiliated with the ESnet iPerf p
 - Separate TCP connect and established-flow request-response measurements.
 - Median (P50), P95, P99, minimum, maximum, slow-sample rate and failure statistics; compact terminal summary and JSON output.
 - IPv4 and IPv6 support, including dual-stack server operation.
-- Configurable payload, duration, count, timeout and pacing. The development client defaults to 32 B and 1300 B.
+- Configurable payload, duration, count, timeout and pacing. The client defaults to 32 B and 1300 B.
 - One-second average/max progress reports; optional raw sample output.
 - Opt-in TCP retransmissions, SRTT, congestion window and reconnect counts.
 - Terminal RTT chart, raw JSON/CSV, and standalone HTML comparison with SVG export.
@@ -160,32 +160,32 @@ Use `-S/--size` for a single application payload size, or `--sizes` for multiple
 
 ### One-command tests and reports
 
-Use `./pingflow` from this repository to try the development workflow. Start the server on each VPS with `./pingflow -s`, then run one command on your client:
+Start the server on each VPS with `pingflow -s`, then run one command on your client:
 
 ```sh
-./pingflow -c 203.0.113.10
-./pingflow -c 203.0.113.10,203.0.113.20,2001:db8::10
+pingflow -c 203.0.113.10
+pingflow -c 203.0.113.10,203.0.113.20,2001:db8::10
 ```
 
 Targets run concurrently, up to eight at a time. Each address uses a single set of TCP connect probes, then tests 32 B and 1300 B sequentially with 20 seconds per payload. The terminal shows live peak RTT and retransmissions. The client saves `report.html`, `chart.svg`, `samples.json`, and `samples.csv` in a timestamped folder under `pingflow-reports/`. Failed targets are shown alongside results from reachable targets. All series use the same elapsed-time origin. The HTML supports zoom, selection, sample inspection and SVG download. Dense series retain representative points for display and the raw exports keep every recorded attempt.
 
 The server snapshot adds a serial round trip after each echo, outside the measured RTT. Server deltas span adjacent snapshots and may include control traffic between echoes. A missing snapshot is shown as `n/a` or an empty value. A new client can fall back to the v1 echo protocol with client-side metrics. Raw files include endpoint addresses.
 
-Use `-S` or `--sizes` to select payloads. Use `--no-tcp-info`, `--no-chart` or `--no-report` to turn off individual defaults. `--output-dir` sets the root folder. `-J` keeps stdout machine-readable and writes no default files unless `--output-dir` is set. `-J --raw` includes samples in stdout. Use `--html`, `--svg`, `--json-file` or `--csv` to choose exact paths. To compare saved runs, use `./pingflow --report a.json b.json --html comparison.html --svg comparison.svg`.
+Use `-S` or `--sizes` to select payloads. Use `--no-tcp-info`, `--no-chart` or `--no-report` to turn off individual defaults. `--output-dir` sets the root folder. `-J` keeps stdout machine-readable and writes no default files unless `--output-dir` is set. `-J --raw` includes samples in stdout. Use `--html`, `--svg`, `--json-file` or `--csv` to choose exact paths. To compare saved runs, use `pingflow --report a.json b.json --html comparison.html --svg comparison.svg`.
 
 ### Add bandwidth tests
 
-Use the development executable and install [iperf3](https://software.es.net/iperf/) on both endpoints for the bandwidth modes. Start `./pingflow -s --full` on the VPS to run the echo and iperf3 listeners together. Use `./pingflow -s --speed` for the managed iperf3 listener alone, or point the bandwidth client at an existing iperf3 server. The echo listener uses TCP 39001 and iperf3 uses TCP and UDP 5201 by default. Restrict both ports to trusted test clients and remove temporary firewall rules after testing.
+Install [iperf3](https://software.es.net/iperf/) on both endpoints for the bandwidth modes. Start `pingflow -s --full` on the VPS to run the echo and iperf3 listeners together. Use `pingflow -s --speed` for the managed iperf3 listener alone, or point the bandwidth client at an existing iperf3 server. The echo listener uses TCP 39001 and iperf3 uses TCP and UDP 5201 by default. Restrict both ports to trusted test clients and remove temporary firewall rules after testing.
 
 | Client command | What it does | Default elapsed time for one address |
 | --- | --- | --- |
-| `./pingflow -c VPS_IP` | TCP connect and persistent 32 B / 1300 B echoes | About 40 s plus setup |
-| `./pingflow -c VPS_IP --full` | Connection quality followed by bandwidth | About 100 s plus setup |
-| `./pingflow -c VPS_IP --speed` | Bandwidth only | About 60 s plus setup |
+| `pingflow -c VPS_IP` | TCP connect and persistent 32 B / 1300 B echoes | About 40 s plus setup |
+| `pingflow -c VPS_IP --full` | Connection quality followed by bandwidth | About 100 s plus setup |
+| `pingflow -c VPS_IP --speed` | Bandwidth only | About 60 s plus setup |
 
 Bandwidth runs TCP with one stream, TCP with eight streams, and UDP with one stream. Upload and download are separate 10-second stages. All baseline tests finish before the bandwidth phase. Bandwidth stages run one target and direction at a time so the tests do not compete for the client's link. The default UDP target in each direction is 80% of its measured eight-stream TCP receive rate, with single-stream TCP as a fallback. If neither TCP rate is available, UDP in that direction is skipped unless you set a rate explicitly.
 
-Use `--udp-rate 150M` for a manual rate in both directions, `--speed-time 5` for 5-second bandwidth stages, and `--iperf-port` to override 5201. In speed-only mode `-t` also sets each bandwidth stage's duration. The reports show receiver throughput, TCP sender retransmissions when available, and UDP jitter and loss from the receiver. Older iperf3 UDP summaries may provide loss and jitter without a separate receiver throughput value. Raw JSON includes the iperf3 results.
+You can append `--full` or `--speed` to the server and client one-line commands above. Use `--udp-rate 150M` for a manual rate in both directions, `--speed-time 5` for 5-second bandwidth stages, and `--iperf-port` to override 5201. In speed-only mode `-t` also sets each bandwidth stage's duration. The reports show receiver throughput, TCP sender retransmissions when available, and UDP jitter and loss from the receiver. Older iperf3 UDP summaries may provide loss and jitter without a separate receiver throughput value. Raw JSON includes the iperf3 results.
 
 ### Share an online report
 
