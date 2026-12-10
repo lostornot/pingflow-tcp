@@ -16,6 +16,7 @@ import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
+from xml.etree import ElementTree
 
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -127,6 +128,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
                 "0",
                 "--sizes",
                 "32,1300",
+                "--no-tcp-info",
                 "-J",
             ]
         )
@@ -193,7 +195,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
                 sys.executable, PINGFLOW, "-c", "127.0.0.1", "-p", str(port),
                 "-n", "4", "-S", "32", "--connect-count", "1", "--warmup", "1",
                 "--tcp-info", "--chart", "--label", label,
-                "--json-file", raw, "--csv", csv_path, "--html", html,
+                "--no-report", "--json-file", raw, "--csv", csv_path, "--html", html,
             ], capture_output=True, text=True, timeout=10)
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertIn("peak scale", completed.stdout)
@@ -314,12 +316,15 @@ class PingFlowIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(completed.stdout.strip(), "PingFlow 0.3.0")
 
-    def test_default_payload_is_1300_bytes(self):
+    def test_default_client_enables_both_payloads_and_reports(self):
         module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
         parser = module["build_parser"]()
         args = parser.parse_args(["-c", "127.0.0.1"])
         module["validate_args"](parser, args)
-        self.assertEqual(args.sizes, [1300])
+        self.assertEqual(args.sizes, [32, 1300])
+        self.assertTrue(args.tcp_info)
+        self.assertTrue(args.chart)
+        self.assertTrue(args.auto_report)
 
     def test_default_client_uses_twenty_second_continuous_mode(self):
         module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
@@ -341,6 +346,59 @@ class PingFlowIntegrationTests(unittest.TestCase):
                 module["validate_args"](parser, args)
                 self.assertEqual(args.sizes, [32])
 
+    @unittest.skipUnless(socket.has_ipv6, "IPv6 is unavailable")
+    def test_one_command_parallel_bundle_aligns_targets_and_keeps_raw_data(self):
+        try:
+            port = unused_port(socket.AF_INET6, "::1")
+        except OSError:
+            self.skipTest("IPv6 loopback is unavailable")
+        with tempfile.TemporaryDirectory() as directory, ServerProcess("--both", "localhost", port):
+            command = [sys.executable, PINGFLOW, "-c", "127.0.0.1,::1", "-p", str(port),
+                       "-n", "5", "-i", "0.075", "--connect-count", "1", "--warmup", "0", "--no-upload"]
+            completed = subprocess.run(command, capture_output=True, text=True, cwd=directory, timeout=10)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn("2 target(s), up to 2 in parallel", completed.stdout)
+            self.assertIn("PingFlow TCP - Test Complete", completed.stdout)
+            self.assertIn("peak scale", completed.stdout)
+            bundle_root = os.path.join(directory, "pingflow-reports")
+            names = os.listdir(bundle_root)
+            self.assertEqual(len(names), 1)
+            bundle = os.path.join(bundle_root, names[0])
+            self.assertEqual(set(os.listdir(bundle)), {"report.html", "chart.svg", "samples.json", "samples.csv"})
+            with open(os.path.join(bundle, "samples.json"), encoding="utf-8") as file:
+                document = json.load(file)
+            results = document["results"]
+            self.assertEqual([(result["requested_host"], result["payload_bytes"]) for result in results],
+                             [("127.0.0.1", 32), ("127.0.0.1", 1300), ("::1", 32), ("::1", 1300)])
+            self.assertEqual([result["connect"]["reused"] for result in results], [False, True, False, True])
+            for result in results:
+                self.assertEqual(result["completed_samples"], 5)
+                self.assertEqual(result["flow"]["tcp"]["server_protocol"], 2)
+            starts = [result["timeline_offset_s"] for result in results[::2]]
+            ends = [result["timeline_offset_s"] + result["elapsed_seconds"] for result in results[::2]]
+            self.assertLess(max(starts), min(ends), "the 32 B runs must overlap")
+            for small, large in zip(results[::2], results[1::2]):
+                self.assertGreaterEqual(large["timeline_offset_s"], small["timeline_offset_s"] + small["elapsed_seconds"])
+            with open(os.path.join(bundle, "report.html"), encoding="utf-8") as file:
+                report = json.loads(file.read().split('<script id="data" type="application/json">', 1)[1].split("</script>", 1)[0])
+            for item, result in zip(report["series"], results):
+                expected = result["timeline_offset_s"] + result["flow"]["samples"][0]["ended_s"]
+                self.assertAlmostEqual(item["samples"][0]["ended_s"], expected)
+            chart = ElementTree.parse(os.path.join(bundle, "chart.svg")).getroot()
+            self.assertEqual(len(chart.findall("{http://www.w3.org/2000/svg}path")), 4)
+            with open(os.path.join(bundle, "samples.csv"), encoding="utf-8", newline="") as file:
+                rows = list(csv.DictReader(file))
+            self.assertEqual(len(rows), 22)
+
+            module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
+            results[0]["label"] = "private-host.example"
+            document["failures"] = ["cannot reach private-host.example at 127.0.0.1"]
+            share = module["render_html"](module["build_report_data"]([document], anonymous=True))
+            for private in ("private-host.example", "127.0.0.1", "[::1]", str(port) + " / IPv4"):
+                self.assertNotIn(private, share)
+            self.assertIn("Target 1 / IPv4 / 32 B", share)
+            self.assertIn("Target 2 / IPv6 / 1300 B", share)
+
     def test_time_mode_prints_interval_progress_and_compact_summary(self):
         port = unused_port(socket.AF_INET, "127.0.0.1")
         with ServerProcess("-4", "127.0.0.1", port):
@@ -355,6 +413,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
                     str(port),
                     "-t",
                     "1.1",
+                    "-S", "1300", "--no-report",
                     "--connect-count",
                     "2",
                     "--warmup",
@@ -408,6 +467,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
                     str(port),
                     "-n",
                     "3",
+                    "-S", "1300", "--no-report",
                     "--connect-count",
                     "1",
                     "--warmup",
@@ -488,6 +548,58 @@ class TCPInfoTests(unittest.TestCase):
             self.assertEqual(module["read_tcp_info"](sock), (3, 2000, 14600))
             sock.getsockopt.return_value = darwin[:104]
             self.assertEqual(module["read_tcp_info"](sock), (None, 2000, 14600))
+
+
+class BandwidthTests(unittest.TestCase):
+    def test_iperf_metrics_use_the_receiver_and_keep_missing_retransmits(self):
+        module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
+        metrics = module["iperf_metrics"]
+        tcp = {"end": {"sum_sent": {"bits_per_second": 190000000, "retransmits": 3},
+                       "sum_received": {"bits_per_second": 180000000}}}
+        self.assertEqual(metrics(tcp, "tcp"), {"sender_bps": 190000000, "receiver_bps": 180000000,
+                                               "sender_retransmissions": 3})
+        tcp["end"]["sum_sent"].pop("retransmits")
+        self.assertIsNone(metrics(tcp, "tcp")["sender_retransmissions"])
+        udp = {"end": {"sum": {"bits_per_second": 180000000, "lost_percent": 1, "jitter_ms": 0, "packets": 100},
+                       "sum_received": {"bits_per_second": 150000000, "lost_percent": 20, "jitter_ms": 0.8, "packets": 100}}}
+        self.assertEqual(metrics(udp, "udp")["receiver_bps"], 150000000)
+        self.assertEqual(metrics(udp, "udp")["loss_percent"], 20)
+        self.assertEqual(metrics(udp, "udp")["jitter_ms"], 0.8)
+        udp["end"]["sum_received"]["packets"] = 0
+        self.assertIsNone(metrics(udp, "udp")["loss_percent"])
+        udp["end"].pop("sum_received")
+        self.assertIsNone(metrics(udp, "udp")["receiver_bps"])
+        self.assertEqual(metrics(udp, "udp")["loss_percent"], 1)
+
+    def test_bandwidth_schedule_sets_separate_udp_rates_and_manual_override(self):
+        module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
+        parser = module["build_parser"]()
+        argv = ["-c", "127.0.0.1", "--speed", "-J"]
+        speed = module["run_speed"]
+        calls = []
+
+        def fake_stage(_exe, _family, _address, _args, stage):
+            stage.update(status="ok")
+            calls.append(dict(stage))
+            if stage["transport"] == "tcp":
+                if stage["streams"] == 8 and stage["direction"] == "download":
+                    stage.update(status="error", error="synthetic test error")
+                else:
+                    stage["receiver_bps"] = {("upload", 1): 100_000_000, ("download", 1): 75_000_000,
+                                             ("upload", 8): 250_000_000}[stage["direction"], stage["streams"]]
+
+        with patch.dict(speed.__globals__, {"run_iperf_stage": fake_stage}):
+            for options, expected in [([], [200_000_000, 60_000_000]), (["--udp-rate", "12.5M"], [12_500_000] * 2)]:
+                args = parser.parse_args(argv + options)
+                module["validate_args"](parser, args)
+                calls.clear()
+                result, failures = speed("iperf3", args.client, socket.AF_INET, ("127.0.0.1", 39001),
+                                         args, time.perf_counter(), lambda _: None)
+                self.assertEqual([(call["transport"], call["streams"], call["direction"]) for call in calls],
+                                 [(protocol, streams, direction) for protocol, streams in (("tcp", 1), ("tcp", 8), ("udp", 1))
+                                  for direction in ("upload", "download")])
+                self.assertEqual([stage["target_rate_bps"] for stage in result["stages"][-2:]], expected)
+                self.assertEqual(len(failures), 1)
 
 
 class InstallerTests(unittest.TestCase):

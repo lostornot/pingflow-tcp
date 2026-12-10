@@ -56,21 +56,20 @@ loss.
 - Established-flow RTT uses one persistent connection.
 - Each measured exchange sends one fixed-size payload and waits for the full
   echo before sending the next.
-- The default client performs 10 TCP connect probes, then runs sequential
-  request/response exchanges continuously for 20 seconds with no added delay.
+- Each resolved address starts with 10 TCP connect probes. Each payload runs
+  sequential request/response exchanges for 20 seconds with no added pacing delay.
 - `-t/--time` controls wall-clock measurement duration. `-n/--count` remains
   available as a mutually exclusive fixed-sample mode.
-- Default terminal output reports each one-second window with completed
-  samples, average RTT, and maximum RTT. Percentiles appear only in the final
-  two-line `[TCP Connect]` and `[Request/Response RTT]` summary.
+- Default terminal output reports one-second windows with completed samples,
+  average and maximum RTT, the recent peak curve, and telemetry where available.
+  Percentiles appear in the final summary.
 - `-v` prints every raw request/response RTT sample, while JSON output remains
   free of progress text.
 - `-S/--size` is the primary single-payload option. `-l/--length` remains a
   compatibility alias, while `--sizes` runs multiple payload sizes.
 - A payload size is the number of application bytes sent and echoed per
   exchange, not a guaranteed TCP segment or IP packet size.
-- The default payload is 1300 bytes so the normal no-option client test uses
-  the larger common packet size; 32 bytes remains available explicitly.
+- The development client tests both 32 bytes and 1300 bytes by default.
 - Warm-up exchanges are excluded from reported statistics.
 - The default enables `TCP_NODELAY`.
 - Reports include min, median, p95, p99, max, slow-sample rate, failures, and
@@ -129,6 +128,28 @@ Version `v0.2.0` includes:
 - Raw JSON and CSV include per-attempt samples. A terminal peak chart and
   self-contained HTML report highlight RTT alongside observed retransmissions.
   Reports compare runs on an elapsed-time axis and export the current chart as SVG.
+
+## Development workflow
+
+- `-c` accepts comma-separated targets. Up to eight targets run concurrently,
+  while each target runs its address-family and payload cases in order. Raw
+  flow samples keep their case-relative times and record the case's offset
+  from the shared run clock. Offline reports also read the earlier JSON schema.
+- Normal client runs use v2 telemetry and write HTML, SVG, JSON and CSV together
+  in a unique folder. The old advanced flags continue to work. JSON stdout and
+  offline report generation keep their explicit output controls.
+- An optional share endpoint receives only an anonymized HTML copy after
+  terminal consent. The launcher reads program source from stdin, so the prompt
+  uses the controlling terminal. The self-hosted Worker authorizes uploads and
+  keeps reports in a private R2 bucket behind unlisted URLs.
+- `--full` adds an iperf3 bandwidth phase after all echo measurements. `--speed`
+  runs only bandwidth. Both test TCP single stream, TCP eight streams and UDP
+  one direction at a time over the same resolved target addresses.
+- Bandwidth reports use receiver throughput and UDP loss and jitter. Sender
+  TCP retransmits remain missing when iperf3 omits the field. Automatic UDP
+  pacing is 80% of the same-direction multi-stream TCP result, falling back to
+  single stream. The optional iperf3 listener is managed alongside the echo
+  listener on a separate port.
 
 ## Possible next steps
 

@@ -19,7 +19,8 @@ slow or has a long tail.
 
 - Start the dual-stack server: `./pingflow -s`
 - Test an IPv4 or IPv6 literal: `./pingflow -c ADDRESS`
-- Test both common payload sizes: `./pingflow -c ADDRESS --sizes 32,1300`
+- Test and compare multiple targets: `./pingflow -c ADDRESS1,ADDRESS2`
+- Run optional bandwidth phases: `./pingflow -c ADDRESS --full` or `--speed`
 - Run all tests: `python3 -m unittest discover -s tests -v`
 - Check the download-script syntax: `sh -n install.sh && sh -n i`
 
@@ -33,6 +34,7 @@ treating the failure as a code defect.
 - `install.sh`: latest/tagged GitHub Release installer with SHA-256 validation
 - `i`: minimal jsDelivr download-and-run entrypoint with an embedded SHA-256
 - `tests/`: unit and dual-stack integration tests
+- `sharing/cloudflare/`: optional hosted report Worker and private R2 binding
 - `.github/workflows/test.yml`: Linux/macOS test matrix
 - `.github/workflows/release.yml`: tagged Release asset generation
 - `docs/PROJECT_CONTEXT.md`: durable product decisions and roadmap
@@ -46,21 +48,27 @@ treating the failure as a code defect.
 - Keep IPv6 `IPV6_V6ONLY` enabled so both listeners can coexist reliably.
 - Measure one request at a time on one persistent connection; do not turn the
   default measurement into a throughput or parallel-load test.
-- The default client runs for 20 seconds with no added inter-sample delay,
-  reports one-second average/max windows, and calculates percentiles only in
-  the final summary.
+- The default client measures 32 B and 1300 B serially per target for 20 seconds
+  each, with no added inter-sample delay. Parallel targets use one common run
+  clock. Keep percentile calculations in the final summary.
 - Keep `-n/--count` as a fixed-sample alternative to `-t/--time`, and keep
   `-v` for per-sample output.
 - Keep TCP connect RTT and established request-response RTT separate.
-- Keep default v1 echoes compatible with released clients and servers. Keep
-  v2 TCP-info queries outside the measured echo RTT, report unavailable data
-  as missing, and reset retransmission baselines on each new connection.
+- Keep v1 echoes compatible with released clients and servers. Keep v2
+  TCP-info queries outside measured echo RTT, report unavailable data as
+  missing, and reset retransmission baselines on each new connection.
 - Keep exported HTML usable offline and distinguish retransmission observation
   windows from exact packet timings.
+- Local reports may contain target addresses. Upload only a separate anonymized
+  HTML copy after the user confirms in the terminal. Keep the default No.
 - Use `-S/--size` as the primary single application-payload option; retain
   `-l/--length` for compatibility and `--sizes` for multiple payload sizes.
 - Preserve Python-standard-library-only operation unless the user explicitly
   approves a dependency.
+- Only `--full` and `--speed` require an external iperf3 executable. Finish all
+  quality probes before throughput. Serialize bandwidth targets and directions.
+- Report receiver throughput and UDP loss/jitter. Keep unavailable retransmit
+  counts missing and derive UDP rates separately from TCP in each direction.
 - Treat PingFlow as complementary to iPerf3, not affiliated with it.
 
 ## Safety and privacy

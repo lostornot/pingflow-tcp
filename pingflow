@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import datetime, timezone
 import errno
@@ -11,26 +12,40 @@ import json
 import math
 import os
 from pathlib import Path
+import re
+import shutil
 import signal
 import socket
 import socketserver
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, TextIO, Tuple
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from xml.etree import ElementTree
 
 
 VERSION = "0.3.0"
 DEFAULT_PORT = 39001
-DEFAULT_PAYLOAD = 1300
+DEFAULT_PAYLOADS = (32, 1300)
 DEFAULT_DURATION = 20.0
 DEFAULT_INTERVAL = 0.0
 DEFAULT_REPORT_INTERVAL = 1.0
 DEFAULT_TIMEOUT = 1.5
 DEFAULT_CONNECT_COUNT = 10
 DEFAULT_WARMUP = 3
+DEFAULT_IPERF_PORT = 5201
+DEFAULT_SPEED_SECONDS = 10
+SPEED_GROUPS = (("tcp", 1, "TCP single stream"), ("tcp", 8, "TCP 8 streams"), ("udp", 1, "UDP"))
+SPEED_DIRECTIONS = ("upload", "download")
+UDP_RATE_PERCENT = 80
+MAX_TARGET_WORKERS = 8
+SHARE_MAX_BYTES = 8 * 1024 * 1024
 MAX_PAYLOAD = 1024 * 1024
 PROTOCOL_HELLO = b"PINGFLOW\x01"
 PROTOCOL_ACK = b"OK\x01"
@@ -222,6 +237,17 @@ def parse_sizes(value: str) -> List[int]:
     return sizes
 
 
+def parse_bitrate(value: str) -> int:
+    match = re.fullmatch(r"([0-9]{1,15}(?:\.[0-9]{1,6})?)([KMGT]?)", value.upper())
+    if match:
+        multiplier = {"": 1, "K": 1000, "M": 10**6, "G": 10**9, "T": 10**12}[match[2]]
+        # Keep the value within iperf3's signed 64-bit bitrate range.
+        rate = int(float(match[1]) * multiplier)
+        if 0 < rate < 2**63:
+            return rate
+    raise argparse.ArgumentTypeError("UDP rate must be positive bits/s, optionally with K, M, G or T (for example 150M)")
+
+
 def make_payload(sequence: int, size: int) -> bytes:
     seed = struct.pack("!Q", sequence)
     repeats = (size + len(seed) - 1) // len(seed)
@@ -327,12 +353,15 @@ def measure_connect_rtt(
     timeout: float,
     tcp_nodelay: bool,
     collect_samples: bool,
+    cancelled: threading.Event,
 ) -> Tuple[List[float], int, List[Dict[str, Any]]]:
     samples: List[float] = []
     raw_samples: List[Dict[str, Any]] = []
     errors = 0
     started = time.perf_counter()
     for sequence in range(1, count + 1):
+        if cancelled.is_set():
+            break
         probe_start = time.perf_counter() - started
         elapsed_ms = None
         outcome = "success"
@@ -373,13 +402,26 @@ def open_persistent_flow(
 
 def run_warmup(
     sock: socket.socket, payload_size: int, warmup_count: int,
-    telemetry: bool, baseline: TCPInfo,
+    telemetry: bool, baseline: TCPInfo, cancelled: threading.Event,
 ) -> TCPInfo:
     for sequence in range(warmup_count):
+        if cancelled.is_set():
+            break
         exchange(sock, make_payload(sequence, payload_size))
         if telemetry:
             baseline = request_tcp_info(sock)
     return baseline
+
+
+def sparkline(peaks: Sequence[Optional[float]]) -> Tuple[str, float]:
+    ceiling = max((peak for peak in peaks if peak is not None), default=0.0)
+    unicode_chart = "▁".encode(sys.stdout.encoding or "utf-8", "replace") != b"?"
+    levels = "▁▂▃▄▅▆▇█" if unicode_chart else "._-~=+*#"
+    gap = "·" if unicode_chart else " "
+    return "".join(
+        gap if peak is None else levels[int(peak / ceiling * 7) if ceiling else 0]
+        for peak in peaks
+    ), ceiling
 
 
 def print_progress_window(
@@ -388,6 +430,7 @@ def print_progress_window(
     records: Sequence[ProgressSample],
     chart_peaks: Optional[List[Optional[float]]] = None,
     telemetry: bool = False,
+    emit: Callable[[str], None] = print,
 ) -> None:
     completed = [record.rtt_ms for record in records if record.rtt_ms is not None]
     attempted = len(records)
@@ -395,14 +438,7 @@ def print_progress_window(
     if chart_peaks is not None:
         chart_peaks.append(max(completed) if completed else None)
         del chart_peaks[:-40]
-        ceiling = max((value for value in chart_peaks if value is not None), default=0.0)
-        unicode_chart = "▁".encode(sys.stdout.encoding or "utf-8", "replace") != b"?"
-        levels = "▁▂▃▄▅▆▇█" if unicode_chart else "._-~=+*#"
-        gap = "·" if unicode_chart else " "
-        curve = "".join(
-            (levels[int(value / ceiling * 7)] if ceiling else levels[0]) if value is not None else gap
-            for value in chart_peaks
-        )
+        curve, ceiling = sparkline(chart_peaks)
         chart = "  |{}| peak scale 0-{:.2f} ms".format(curve, ceiling)
     if telemetry:
         side_counts = []
@@ -413,7 +449,7 @@ def print_progress_window(
     if completed:
         average_ms = sum(completed) / len(completed)
         maximum_ms = max(completed)
-        print(
+        emit(
             "[Request/Response RTT] {:6.2f}-{:6.2f} sec  "
             "{:4d}/{:<4d} samples  avg {:9.2f} ms  max {:9.2f} ms".format(
                 started_at,
@@ -422,20 +458,18 @@ def print_progress_window(
                 attempted,
                 average_ms,
                 maximum_ms,
-            ) + chart,
-            flush=True,
+            ) + chart
         )
         return
 
-    print(
+    emit(
         "[Request/Response RTT] {:6.2f}-{:6.2f} sec  "
         "{:4d}/{:<4d} samples  no completed RTT".format(
             started_at,
             ended_at,
             0,
             attempted,
-        ) + chart,
-        flush=True,
+        ) + chart
     )
 
 
@@ -455,6 +489,9 @@ def measure_flow_rtt(
     telemetry: bool,
     collect_samples: bool,
     chart: bool,
+    timeline_start: float,
+    emit: Callable[[str], None],
+    cancelled: threading.Event,
 ) -> Dict[str, Any]:
     samples: List[float] = []
     raw_samples: List[Dict[str, Any]] = []
@@ -480,7 +517,7 @@ def measure_flow_rtt(
     progress_records: List[ProgressSample] = []
     chart_peaks: Optional[List[Optional[float]]] = [] if chart else None
 
-    while count is None or sequence < count:
+    while not cancelled.is_set() and (count is None or sequence < count):
         now = time.perf_counter()
         if deadline is not None and now >= deadline:
             break
@@ -511,9 +548,11 @@ def measure_flow_rtt(
                 connection_id = connections
                 reconnect = connections > 1
                 server_baseline = run_warmup(
-                    sock, payload_size, warmup, server_telemetry, server_baseline
+                    sock, payload_size, warmup, server_telemetry, server_baseline, cancelled
                 )
                 server_observed_at = time.perf_counter() - measurement_started
+            if cancelled.is_set():
+                break
             if telemetry:
                 before = read_tcp_info(sock)
             sample_started_at = time.perf_counter() - measurement_started
@@ -550,7 +589,7 @@ def measure_flow_rtt(
             detail = "{:9.2f} ms".format(elapsed_ms) if elapsed_ms is not None else outcome
             if failure:
                 detail += ": " + failure
-            print("[{:04d}] {:7.2f} sec  {}".format(sequence, sample_started_at, detail))
+            emit("[{:04d}] {:7.2f} sec  {}".format(sequence, sample_started_at, detail))
 
         tcp_sample = {}
         if telemetry:
@@ -605,14 +644,15 @@ def measure_flow_rtt(
                     window_records,
                     chart_peaks,
                     telemetry,
+                    emit,
                 )
                 progress_window_start = next_report_at
                 next_report_at += report_interval
 
         if outcome != "success" or telemetry_error:
-            time.sleep(0.1)
+            cancelled.wait(0.1)
         elif interval > 0:
-            time.sleep(interval)
+            cancelled.wait(interval)
 
     if sock is not None:
         sock.close()
@@ -641,6 +681,7 @@ def measure_flow_rtt(
                 window_records,
                 chart_peaks,
                 telemetry,
+                emit,
             )
             progress_window_start = next_report_at
             next_report_at += report_interval
@@ -651,12 +692,15 @@ def measure_flow_rtt(
                 progress_records,
                 chart_peaks,
                 telemetry,
+                emit,
             )
 
     return {
         "samples_ms": samples,
         "attempted": sequence,
         "elapsed_seconds": elapsed_seconds,
+        "timeline_offset_s": measurement_started - timeline_start,
+        "chart_peaks": chart_peaks,
         "timeouts": timeouts,
         "errors": errors,
         "persistent_connections": connections,
@@ -672,22 +716,11 @@ def make_result(
     sockaddr: Tuple[Any, ...],
     payload_size: int,
     args: argparse.Namespace,
+    timeline_start: float,
+    emit: Callable[[str], None],
+    cancelled: threading.Event,
+    connect: Dict[str, Any],
 ) -> Dict[str, Any]:
-    connect_samples, connect_errors, raw_connect = measure_connect_rtt(
-        family,
-        sockaddr,
-        args.connect_count,
-        args.timeout,
-        args.tcp_nodelay,
-        args.collect_samples,
-    )
-    if not connect_samples:
-        raise PingFlowError(
-            "all {} TCP connection attempts to {} failed".format(
-                args.connect_count, format_endpoint(sockaddr, family, port)
-            )
-        )
-
     flow = measure_flow_rtt(
         family,
         sockaddr,
@@ -704,6 +737,9 @@ def make_result(
         args.tcp_info,
         args.collect_samples,
         args.chart,
+        timeline_start,
+        emit,
+        cancelled,
     )
     flow_samples = flow.pop("samples_ms")
     if not flow_samples and not args.collect_samples:
@@ -713,7 +749,7 @@ def make_result(
             )
         )
 
-    connect_stats = summarize(connect_samples)
+    connect_stats = connect["rtt_ms"]
     flow_stats = summarize(flow_samples) if flow_samples else None
     median = flow_stats["median"] if flow_stats is not None else None
     automatic_slow_threshold = max(100.0, (median or 0.0) * 2.0)
@@ -735,12 +771,8 @@ def make_result(
         "attempted_samples": flow["attempted"],
         "completed_samples": len(flow_samples),
         "elapsed_seconds": flow["elapsed_seconds"],
-        "connect": {
-            "attempted": args.connect_count,
-            "completed": len(connect_samples),
-            "errors": connect_errors,
-            "rtt_ms": connect_stats,
-        },
+        "timeline_offset_s": flow["timeline_offset_s"],
+        "connect": connect,
         "flow": {
             "rtt_ms": flow_stats,
             "timeouts": flow["timeouts"],
@@ -769,9 +801,10 @@ def make_result(
         },
     }
     if args.label is not None:
-        result["label"] = args.label
+        result["label"] = args.label if len(args.clients) == 1 else "{} / {}".format(args.label, host)
+    if flow["chart_peaks"] is not None:
+        result["chart_peaks_ms"] = flow["chart_peaks"]
     if args.collect_samples:
-        result["connect"]["samples"] = raw_connect
         result["flow"]["samples"] = flow["raw_samples"]
     if args.tcp_info or args.collect_samples:
         result["flow"]["reconnects"] = max(0, flow["persistent_connections"] - 1)
@@ -832,7 +865,59 @@ def stop_server_on_hangup(_signum: int, _frame: Any) -> None:
     raise KeyboardInterrupt
 
 
-def run_server(args: argparse.Namespace) -> int:
+def find_iperf() -> str:
+    executable = shutil.which("iperf3")
+    if executable is None:
+        raise PingFlowError("--full and --speed require iperf3 on PATH")
+    return executable
+
+
+def run_managed_server(args: argparse.Namespace) -> int:
+    command = [find_iperf(), "-s", "-p", str(args.iperf_port)]
+    bind = args.iperf_bind
+    if args.family_mode in ("ipv4", "ipv6"):
+        ipv4 = args.family_mode == "ipv4"
+        command.append("-4" if ipv4 else "-6")
+        bind = bind or (args.bind4 if ipv4 else args.bind6)
+    elif not bind and (args.bind4, args.bind6) != ("0.0.0.0", "::"):
+        raise PingFlowError("use --iperf-bind when using custom echo bind addresses in dual-stack mode")
+    if bind:
+        command.extend(("-B", bind))
+
+    signals = (signal.SIGHUP, signal.SIGTERM)
+    previous = {signum: signal.signal(signum, stop_server_on_hangup) for signum in signals}
+    child = None
+    try:
+        try:
+            child = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True)
+        except OSError as exc:
+            raise PingFlowError("cannot start the iperf3 listener: {}".format(exc)) from exc
+        try:
+            child.wait(timeout=0.2)
+        except subprocess.TimeoutExpired:
+            pass
+        else:
+            raise PingFlowError("iperf3 could not listen on port {} (exit {})".format(args.iperf_port, child.returncode))
+        print("iperf3 listener on port {} (TCP and UDP)".format(args.iperf_port), flush=True)
+        if args.profile == "full":
+            return run_server(args, child)
+        child.wait()
+        raise PingFlowError("iperf3 listener stopped (exit {})".format(child.returncode))
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if child is not None and child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def run_server(args: argparse.Namespace, iperf: Optional[subprocess.Popen] = None) -> int:
     servers: List[ThreadingPingFlowServer] = []
     listen_errors: List[OSError] = []
     requested: List[Tuple[type, str, str]] = []
@@ -888,10 +973,12 @@ def run_server(args: argparse.Namespace) -> int:
         print("  {}: {}".format(label, endpoint))
     print(SERVER_BANNER_RULE)
     print("TCP_NODELAY: {}".format("on" if args.tcp_nodelay else "off"))
-    print("Press Ctrl+C to stop.")
+    print("Press Ctrl+C to stop.", flush=True)
 
     try:
         while all(thread.is_alive() for thread in threads):
+            if iperf is not None and iperf.poll() is not None:
+                raise PingFlowError("iperf3 listener stopped (exit {})".format(iperf.returncode))
             time.sleep(0.5)
     except KeyboardInterrupt:
         print("\nStopping PingFlow server...")
@@ -906,89 +993,317 @@ def run_server(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_client(args: argparse.Namespace) -> int:
-    targets = resolve_targets(args.client, args.port, args.family_mode)
+def iperf_metric(summary: Dict[str, Any], key: str) -> Any:
+    value = summary.get(key)
+    return value if type(value) in (int, float) and 0 <= value < 2**64 else None
+
+
+def iperf_metrics(report: Dict[str, Any], transport: str) -> Dict[str, Any]:
+    end = report["end"]
+    received = end.get("sum_received", {})
+    sent = end.get("sum_sent", {})
+    result = {
+        "receiver_bps": iperf_metric(received, "bits_per_second"),
+        "sender_bps": iperf_metric(sent, "bits_per_second"),
+    }
+    if transport == "tcp":
+        if result["receiver_bps"] is None:
+            raise ValueError("missing TCP receiver summary")
+        result["sender_retransmissions"] = iperf_metric(sent, "retransmits")
+    else:
+        # Older iperf3 JSON includes loss and jitter in a combined summary, but
+        # its throughput cannot be treated as delivered receiver bandwidth.
+        quality = received or end["sum"]
+        result.update({
+            "receiver_packets": iperf_metric(quality, "packets"),
+            "lost_packets": iperf_metric(quality, "lost_packets"),
+            "loss_percent": iperf_metric(quality, "lost_percent"),
+            "jitter_ms": iperf_metric(quality, "jitter_ms"),
+        })
+        if result["receiver_packets"] == 0:
+            result.update(loss_percent=None, jitter_ms=None)
+        if result["receiver_bps"] is None and result["receiver_packets"] is None:
+            raise ValueError("missing UDP receiver summary")
+    return result
+
+
+def run_iperf_stage(executable: str, family: int, address: str, args: argparse.Namespace,
+                    stage: Dict[str, Any]) -> None:
+    command = [executable, "-c", address, "-p", str(args.iperf_port), "-J",
+               "-6" if family == socket.AF_INET6 else "-4",
+               "-P", str(stage["streams"]), "-t", str(args.speed_time), "--connect-timeout",
+               str(max(1, int(min(args.timeout, 2147483) * 1000)))]
+    if stage["direction"] == "download":
+        command.append("-R")
+    if stage["transport"] == "udp":
+        command.extend(("-u", "-b", str(stage["target_rate_bps"])))
+    try:
+        process = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
+                                 text=True, timeout=args.speed_time + 15 + min(args.timeout, 30))
+        try:
+            report = json.loads(process.stdout)
+        except ValueError:
+            report = {}
+        if not isinstance(report, dict):
+            raise PingFlowError("iperf3 returned an invalid JSON report")
+        if process.returncode or report.get("error"):
+            message = report.get("error") or process.stderr.strip() or "exit {}".format(process.returncode)
+            raise PingFlowError(str(message).splitlines()[0][:500])
+        if args.collect_samples:
+            stage["iperf3"] = report
+        try:
+            stage.update(iperf_metrics(report, stage["transport"]))
+        except (KeyError, ValueError, TypeError, AttributeError):
+            raise PingFlowError("iperf3 returned no usable {} summary".format(stage["transport"]))
+        stage["status"] = "ok"
+    except subprocess.TimeoutExpired:
+        stage.update(status="error", error="iperf3 did not finish before its timeout")
+    except (OSError, UnicodeError, PingFlowError) as exc:
+        stage.update(status="error", error=str(exc))
+
+
+def run_speed(executable: str, host: str, family: int, sockaddr: Tuple[Any, ...],
+              args: argparse.Namespace, timeline_start: float, console: Callable[[str], None]
+              ) -> Tuple[Dict[str, Any], List[str]]:
+    address = str(sockaddr[0])
+    if family == socket.AF_INET6 and sockaddr[3] and "%" not in address:
+        address += "%" + socket.if_indextoname(sockaddr[3])
+    endpoint = format_endpoint((address,), family, args.iperf_port)
+    result = {"requested_host": host, "target": endpoint, "family": family_name(family), "stages": []}
+    if args.label is not None:
+        result["label"] = args.label if len(args.clients) == 1 else "{} / {}".format(args.label, host)
+    failures = []
+    rates: Dict[str, float] = {}
+    for transport, streams, label in SPEED_GROUPS:
+        for direction in SPEED_DIRECTIONS:
+            stage = {"transport": transport, "streams": streams, "direction": direction,
+                     "requested_seconds": args.speed_time}
+            title = "{} | {} | {}".format(endpoint, label, direction)
+            started = time.perf_counter() - timeline_start
+            if transport == "udp":
+                rate = args.udp_rate
+                if rate is None and direction in rates:
+                    rate = max(1, int(rates[direction] * UDP_RATE_PERCENT / 100))
+                if rate is None:
+                    stage.update(status="skipped", error="no TCP receiver throughput for setting the UDP rate")
+                else:
+                    stage["target_rate_bps"] = rate
+            if "status" not in stage:
+                if not args.json:
+                    info = " at {:.2f} Mbps".format(stage["target_rate_bps"] / 1e6) if transport == "udp" else ""
+                    console("[iperf3] {} | {} s{}".format(title, args.speed_time, info))
+                run_iperf_stage(executable, family, address, args, stage)
+            stage.update(started_s=started, ended_s=time.perf_counter() - timeline_start)
+            if stage["status"] != "ok":
+                failures.append("{}: {}".format(title, stage["error"]))
+            elif transport == "tcp" and stage["receiver_bps"]:
+                # The successful eight-stream stage supersedes the single-stream estimate.
+                rates[direction] = stage["receiver_bps"]
+            result["stages"].append(stage)
+    return result, failures
+
+
+def run_target(
+    host: str,
+    args: argparse.Namespace,
+    timeline_start: float,
+    cancelled: threading.Event,
+    console: Callable[[str], None],
+) -> Tuple[List[Dict[str, Any]], List[str], List[Tuple[int, Tuple[Any, ...]]]]:
     results: List[Dict[str, Any]] = []
     failures: List[str] = []
-    started_at = datetime.now(timezone.utc).isoformat()
+    if cancelled.is_set():
+        return results, failures, []
+    try:
+        targets = resolve_targets(host, args.port, args.family_mode)
+    except PingFlowError as exc:
+        return results, [str(exc)], []
 
-    if not args.json:
-        print("PingFlow {} client".format(VERSION))
-        test_cases = len(targets) * len(args.sizes)
-        if args.duration is not None:
-            estimated_seconds = test_cases * args.duration
-            print(
-                "Plan: {} test case{}, {:g} seconds each, about {:g} "
-                "seconds plus TCP connect probes.".format(
-                    test_cases,
-                    "" if test_cases == 1 else "s",
-                    args.duration,
-                    estimated_seconds,
-                )
-            )
-        else:
-            print(
-                "Plan: {} test case{}, {} request/response samples each.".format(
-                    test_cases,
-                    "" if test_cases == 1 else "s",
-                    args.count,
-                )
-            )
+    if args.profile == "speed":
+        return results, failures, targets
 
     for family, sockaddr in targets:
+        endpoint = format_endpoint(sockaddr, family, args.port)
+        if not args.json:
+            console("TCP connect probes | {} | {} attempts".format(endpoint, args.connect_count))
+        connect_samples, connect_errors, raw_connect = measure_connect_rtt(
+            family, sockaddr, args.connect_count, args.timeout, args.tcp_nodelay,
+            args.collect_samples, cancelled,
+        )
+        if cancelled.is_set():
+            return results, failures, targets
+        if not connect_samples:
+            failures.append("all {} TCP connection attempts to {} failed".format(args.connect_count, endpoint))
+            continue
+        connect = {"attempted": args.connect_count, "completed": len(connect_samples),
+                   "errors": connect_errors, "rtt_ms": summarize(connect_samples)}
+        if args.collect_samples:
+            connect["samples"] = raw_connect
+        reused = False
         for payload_size in args.sizes:
-            if not args.json:
-                if args.duration is not None:
-                    limit_description = "{:.0f} seconds".format(args.duration)
-                else:
-                    limit_description = "{} samples".format(args.count)
-                print(
-                    "\nTesting {} ({}) with {} B payload for {}...".format(
-                        format_endpoint(sockaddr, family, args.port),
-                        family_name(family),
-                        payload_size,
-                        limit_description,
-                    )
-                )
-            try:
-                result = make_result(
-                    args.client,
-                    args.port,
-                    family,
-                    sockaddr,
-                    payload_size,
-                    args,
-                )
-                results.append(result)
-                if not args.json:
-                    print_result(result)
-                if not result["completed_samples"]:
-                    raise PingFlowError("no request/response sample completed for {}".format(result["target"]))
-            except PingFlowError as exc:
-                failures.append(str(exc))
-                if not args.json:
-                    print("error: {}".format(exc), file=sys.stderr)
+            if cancelled.is_set():
+                return results, failures, targets
+            case = "{} | {} | {} B".format(host, family_name(family), payload_size)
+            prefix = "[{}] ".format(case) if len(args.clients) > 1 else ""
 
+            def emit(line: str) -> None:
+                console(prefix + line)
+
+            if not args.json:
+                emit("Testing {} with {} B payload...".format(endpoint, payload_size))
+            try:
+                result = make_result(host, args.port, family, sockaddr, payload_size,
+                                     args, timeline_start, emit, cancelled, dict(connect, reused=reused))
+            except PingFlowError as exc:
+                failures.append("{}: {}".format(case, exc))
+                continue
+            results.append(result)
+            reused = True
+            if not result["completed_samples"]:
+                failures.append("{}: no request/response sample completed".format(case))
+    return results, failures, targets
+
+
+def print_client_summary(results: Sequence[Dict[str, Any]], bandwidth: Sequence[Dict[str, Any]],
+                         failures: Sequence[str]) -> None:
+    print("\nPingFlow TCP - Test Complete")
+    for result in results:
+        label = result.get("label", result["requested_host"])
+        title = "{} | {} | {} B".format(label, result["family"], result["payload_bytes"])
+        chart = ""
+        if "chart_peaks_ms" in result:
+            curve, ceiling = sparkline(result["chart_peaks_ms"])
+            if curve:
+                chart = "{}  peak scale 0-{:.2f} ms".format(curve, ceiling)
+        if len(results) == 1:
+            print(title + ("\n  " + chart if chart else ""))
+            print_result(result)
+            continue
+        flow = result["flow"]
+        p99 = "{:.2f} ms".format(flow["rtt_ms"]["p99"]) if flow["rtt_ms"] else "n/a"
+        connect = result["connect"]["rtt_ms"]["median"]
+        details = ["P99 {}".format(p99), "connect median {:.2f} ms".format(connect)]
+        if "tcp" in flow:
+            counts = [flow["tcp"][side]["retransmissions"] for side in ("client", "server")]
+            details.append("retrans C/S={}/{}".format(*("n/a" if count is None else count for count in counts)))
+            details.append("{} reconnect(s)".format(flow["reconnects"]))
+        print("{}  {}{}".format(title, " | ".join(details), "  " + chart if chart else ""))
+    for result in bandwidth:
+        print("\nBandwidth | {} | {}".format(result.get("label", result["target"]), result["family"]))
+        for transport, streams, label in SPEED_GROUPS:
+            entries = []
+            for stage in result["stages"]:
+                if (stage["transport"], stage["streams"]) != (transport, streams):
+                    continue
+                rate = stage.get("receiver_bps")
+                value = "{:.2f} Mbps".format(rate / 1e6) if rate is not None else "n/a"
+                if transport == "udp":
+                    loss, jitter = stage.get("loss_percent"), stage.get("jitter_ms")
+                    if loss is not None and jitter is not None:
+                        value += " · {:.2f}% loss · {:.3f} ms jitter".format(loss, jitter)
+                elif stage.get("sender_retransmissions") is not None:
+                    value += " · {} retrans".format(stage["sender_retransmissions"])
+                entries.append("{} {}".format(stage["direction"], value))
+            print("  {} | {}".format(label, " | ".join(entries)))
+    for failure in failures:
+        print("error: {}".format(failure), file=sys.stderr)
+
+
+def save_client_outputs(args: argparse.Namespace, document: Dict[str, Any]) -> None:
+    paths = {key: getattr(args, key) for key in ("html", "svg", "json_file", "csv")}
+    if args.auto_report:
+        root = Path(args.output_dir or "pingflow-reports")
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            prefix = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-")
+            directory = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+        except OSError as exc:
+            raise PingFlowError("cannot create a report folder in {}: {}".format(root, exc)) from exc
+        for key, name in (("html", "report.html"), ("svg", "chart.svg"),
+                          ("json_file", "samples.json"), ("csv", "samples.csv")):
+            if paths[key] is None:
+                paths[key] = str(directory / name)
+    if paths["html"] or paths["svg"]:
+        write_visual_reports([document], paths["html"], paths["svg"])
+    if paths["json_file"]:
+        write_artifact(paths["json_file"], lambda file: json.dump(document, file, separators=(",", ":")))
+    if paths["csv"]:
+        write_artifact(paths["csv"], lambda file: write_samples_csv(file, document))
+    if not args.json:
+        for key, label in (("html", "HTML report"), ("svg", "SVG chart"),
+                           ("json_file", "Raw JSON"), ("csv", "Raw CSV")):
+            if paths[key]:
+                print("{} saved: {}".format(label, paths[key]))
+
+
+def run_client(args: argparse.Namespace) -> int:
+    executable = find_iperf() if args.profile != "quality" else None
+    started_at = datetime.now(timezone.utc).isoformat()
+    timeline_start = time.perf_counter()
+    cancelled = threading.Event()
+    output_lock = threading.Lock()
+
+    def console(line: str) -> None:
+        with output_lock:
+            print(line, flush=True)
+
+    workers = min(len(args.clients), MAX_TARGET_WORKERS)
+    if not args.json and args.profile != "speed":
+        limit = "{:g} seconds".format(args.duration) if args.duration is not None else "{} samples".format(args.count)
+        console("PingFlow {} client | {} target(s), up to {} in parallel | {} B | {} per case".format(
+            VERSION, len(args.clients), workers, "/".join(map(str, args.sizes)), limit
+        ))
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = [pool.submit(run_target, host, args, timeline_start, cancelled, console)
+                   for host in args.clients]
+        try:
+            batches = [future.result() for future in pending]
+        except KeyboardInterrupt:
+            cancelled.set()
+            for future in pending:
+                future.cancel()
+            raise
+    results = [result for batch, _, _ in batches for result in batch]
+    failures = [failure for _, failed, _ in batches for failure in failed]
+    bandwidth = []
+    if executable is not None:
+        if not args.json:
+            console("Starting bandwidth tests (one direction and target at a time).")
+        for host, (_, _, targets) in zip(args.clients, batches):
+            for family, sockaddr in targets:
+                try:
+                    result, failed = run_speed(executable, host, family, sockaddr, args, timeline_start, console)
+                except OSError as exc:
+                    failures.append("{}: {}".format(host, exc))
+                    continue
+                bandwidth.append(result)
+                failures.extend(failed)
     document = {"tool": "pingflow", "version": VERSION, "results": results, "failures": failures}
+    if executable is not None:
+        document.update(mode=args.profile, bandwidth=bandwidth)
     if args.collect_samples:
         document.update(raw_schema=1, started_at=started_at)
-    if args.json_file:
-        write_artifact(args.json_file, lambda file: json.dump(document, file, indent=2))
-    if args.csv:
-        write_artifact(args.csv, lambda file: write_samples_csv(file, document))
-    if args.html:
-        write_report(args.html, [document])
+    if not args.json:
+        print_client_summary(results, bandwidth, failures)
+    save_client_outputs(args, document)
+    has_measurements = any(result["completed_samples"] for result in results) or any(
+        stage["status"] == "ok" for target in bandwidth for stage in target["stages"]
+    )
+    if args.upload_url and not args.json and has_measurements:
+        offer_upload(args.upload_url, document)
     if args.json:
         if args.collect_samples and not args.raw:
-            # File exports can retain samples while stdout keeps its summary format.
             document.pop("raw_schema")
             document.pop("started_at")
             for result in results:
                 result["connect"].pop("samples")
                 result["flow"].pop("samples")
+            for result in bandwidth:
+                for stage in result["stages"]:
+                    stage.pop("iperf3", None)
         print(json.dumps(document, indent=2, sort_keys=True))
-
-    return 0 if results and not failures else 1
+    return 0 if has_measurements and not failures else 1
 
 
 def write_artifact(path: str, writer: Callable[[TextIO], None]) -> None:
@@ -1011,27 +1326,46 @@ def write_artifact(path: str, writer: Callable[[TextIO], None]) -> None:
 
 SAMPLE_COLUMNS = ("sample", "started_s", "ended_s", "rtt_ms", "outcome", "connection", "reconnect")
 TCP_SAMPLE_COLUMNS = ("retransmissions", "srtt_ms", "cwnd_bytes")
+BANDWIDTH_COLUMNS = ("transport", "streams", "direction", "requested_seconds", "target_rate_bps",
+                     "receiver_bps", "sender_bps", "sender_retransmissions", "receiver_packets",
+                     "lost_packets", "loss_percent", "jitter_ms")
+
+
+def csv_label(result: Dict[str, Any]) -> str:
+    label = result.get("label", result["requested_host"])
+    if label.lstrip().startswith(("=", "+", "-", "@")) or label.startswith(("\t", "\r", "\n")):
+        return "'" + label
+    return label
 
 
 def write_samples_csv(file: TextIO, document: Dict[str, Any]) -> None:
-    header = ("case", "run_started_at", "label", "target", "family", "payload_bytes", "phase")
+    header = ("case", "run_started_at", "label", "target", "family", "payload_bytes", "flow_timeline_offset_s", "phase")
     tcp_columns = tuple(side + "_" + key for side in ("client", "server") for key in TCP_SAMPLE_COLUMNS)
     extra = ("telemetry_error", "server_observed_from_s", "server_observed_to_s")
     writer = csv.writer(file)
-    writer.writerow(header + SAMPLE_COLUMNS + tcp_columns + extra)
+    writer.writerow(header + SAMPLE_COLUMNS + tcp_columns + extra + BANDWIDTH_COLUMNS)
     for index, result in enumerate(document["results"], 1):
-        label = result.get("label", result["requested_host"])
-        if label.lstrip().startswith(("=", "+", "-", "@")) or label.startswith(("\t", "\r", "\n")):
-            label = "'" + label
-        case = (index, document["started_at"], label, result["target"], result["family"], result["payload_bytes"])
+        case = (index, document["started_at"], csv_label(result), result["target"], result["family"],
+                result["payload_bytes"], result["timeline_offset_s"])
         for phase in ("connect", "flow"):
+            if phase == "connect" and result["connect"].get("reused"):
+                continue
             for sample in result[phase]["samples"]:
                 tcp = sample.get("tcp", {})
                 writer.writerow(
                     case + (phase,) + tuple(sample.get(key) for key in SAMPLE_COLUMNS)
                     + tuple(tcp.get(side, {}).get(key) for side in ("client", "server") for key in TCP_SAMPLE_COLUMNS)
                     + tuple(sample.get(key) for key in extra)
+                    + (None,) * len(BANDWIDTH_COLUMNS)
                 )
+    for index, result in enumerate(document.get("bandwidth", []), len(document["results"]) + 1):
+        case = (index, document["started_at"], csv_label(result), result["target"], result["family"], None, None)
+        for number, stage in enumerate(result["stages"], 1):
+            writer.writerow(
+                case + ("bandwidth", number, stage["started_s"], stage["ended_s"], None, stage["status"], None, None)
+                + (None,) * (len(tcp_columns) + len(extra))
+                + tuple(stage.get(key) for key in BANDWIDTH_COLUMNS)
+            )
 
 
 def read_raw_document(path: str) -> Dict[str, Any]:
@@ -1047,49 +1381,304 @@ def read_raw_document(path: str) -> Dict[str, Any]:
         raise PingFlowError("cannot read {}: {}".format(path, exc)) from exc
 
 
-def write_report(path: str, documents: Sequence[Dict[str, Any]]) -> None:
+REPORT_COLORS = ("#006c66", "#3d51aa", "#8f3974", "#78520e", "#3f742c", "#62409d")
+
+
+def retransmissions(sample: Dict[str, Any]) -> int:
+    tcp = sample.get("tcp", {})
+    return sum(tcp.get(side, {}).get("retransmissions") or 0 for side in ("client", "server"))
+
+
+def chart_samples(samples: Sequence[Dict[str, Any]], limit: int) -> Sequence[Dict[str, Any]]:
+    if len(samples) <= limit:
+        return samples
+    # Preserve extrema, observed retransmissions and breaks in each bucket.
+    buckets = max(1, limit // 7)
+    width = (len(samples) + buckets - 1) // buckets
+    selected = []
+    for start in range(0, len(samples), width):
+        stop = min(len(samples), start + width)
+        keep = {start, stop - 1}
+        successful = [index for index in range(start, stop) if samples[index]["rtt_ms"] is not None]
+        if successful:
+            keep.add(min(successful, key=lambda index: samples[index]["rtt_ms"]))
+            keep.add(max(successful, key=lambda index: samples[index]["rtt_ms"]))
+        event = max(range(start, stop), key=lambda index: retransmissions(samples[index]))
+        if retransmissions(samples[event]):
+            keep.add(event)
+        for marker in ("outcome", "reconnect"):
+            point = next((i for i in range(start, stop) if
+                          (samples[i]["rtt_ms"] is None if marker == "outcome" else samples[i].get("reconnect"))), None)
+            if point is not None:
+                keep.add(point)
+        selected.extend(samples[index] for index in sorted(keep))
+    return selected
+
+
+def build_report_data(documents: Sequence[Dict[str, Any]], anonymous: bool = False) -> Dict[str, Any]:
     series = []
+    bandwidth = []
     failures = []
-    for document in documents:
+    names: Dict[Any, int] = {}
+
+    def report_name(result: Dict[str, Any], doc_index: int) -> str:
+        if anonymous:
+            key = (doc_index, result["requested_host"])
+            return "Target {}".format(names.setdefault(key, len(names) + 1))
+        return result.get("label", result["target"])
+
+    for doc_index, document in enumerate(documents):
         try:
             if not isinstance(document["failures"], list):
                 raise ValueError("failures must be an array")
-            failures.extend(document["failures"])
+            if anonymous:
+                if document["failures"]:
+                    failures.append("{} test case(s) failed".format(len(document["failures"])))
+            else:
+                failures.extend(document["failures"])
             for result in document["results"]:
                 flow = result["flow"]
-                label = result.get("label", result["target"])
+                base = report_name(result, doc_index)
+                label = "{} / {} / {} B".format(base, result["family"], result["payload_bytes"])
                 stats = flow["rtt_ms"] or {}
                 samples = flow["samples"]
                 if not isinstance(samples, list):
                     raise ValueError("flow.samples must be an array")
+                offset = result.get("timeline_offset_s", 0)
+                if not isinstance(offset, (int, float)) or not math.isfinite(offset) or offset < 0:
+                    raise ValueError("invalid timeline offset")
                 previous = 0.0
                 for sample in samples:
-                    ended = sample["ended_s"]
-                    rtt = sample["rtt_ms"]
+                    ended, rtt = sample["ended_s"], sample["rtt_ms"]
                     if not isinstance(ended, (int, float)) or not math.isfinite(ended) or ended < previous:
                         raise ValueError("samples must have ordered, finite timestamps")
                     if rtt is not None and (not isinstance(rtt, (int, float)) or not math.isfinite(rtt) or rtt < 0):
                         raise ValueError("sample RTT must be a nonnegative number or null")
                     previous = ended
+                selected = chart_samples(samples, 900 if anonymous else 5000)
+                shifted = []
+                for sample in selected:
+                    if anonymous:
+                        # The sharing path only accepts the fields produced by the live client.
+                        sample = {key: sample[key] for key in SAMPLE_COLUMNS + ("tcp", "telemetry_error") if key in sample}
+                    point = dict(sample)
+                    for key in ("started_s", "ended_s", "server_observed_from_s", "server_observed_to_s"):
+                        if point.get(key) is not None:
+                            point[key] += offset
+                    shifted.append(point)
                 series.append({
-                    "label": str(label),
-                    "description": "{} · {} B · {} samples".format(
-                        result["family"], result["payload_bytes"], result["completed_samples"]
-                    ),
-                    "p99": stats.get("p99"), "connect": result["connect"]["rtt_ms"]["median"],
+                    "label": label,
+                    "legend": "{} B {} {}".format(result["payload_bytes"], result["family"], base),
+                    "description": "{} samples".format(result["completed_samples"]),
+                    "p99": stats.get("p99"), "median": stats.get("median"),
+                    "connect": result["connect"]["rtt_ms"]["median"],
                     "reconnects": flow["reconnects"], "tcp": flow.get("tcp"),
-                    "attempted": result["attempted_samples"], "duration": result["elapsed_seconds"],
-                    "samples": samples,
+                    "attempted": result["attempted_samples"], "duration": offset + result["elapsed_seconds"],
+                    "samples": shifted, "decimated": len(selected) < len(samples),
+                    "color": REPORT_COLORS[len(series) % len(REPORT_COLORS)],
                 })
+            for result in document.get("bandwidth", []):
+                groups = []
+                by_case = {(stage["transport"], stage["streams"], stage["direction"]): stage for stage in result["stages"]}
+                for transport, streams, label in SPEED_GROUPS:
+                    group = {"label": label, "transport": transport}
+                    for direction in SPEED_DIRECTIONS:
+                        stage = by_case.get((transport, streams, direction), {})
+                        group[direction] = {key: iperf_metric(stage, key) for key in BANDWIDTH_COLUMNS[4:]}
+                        group[direction]["status"] = stage.get("status")
+                    groups.append(group)
+                bandwidth.append({"label": "{} / {}".format(report_name(result, doc_index), result["family"]),
+                                  "groups": groups})
         except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as exc:
             raise PingFlowError("invalid report data in {}: {}".format(document.get("source", "this run"), exc)) from exc
+    return {"series": series, "bandwidth": bandwidth, "failures": failures, "anonymous": anonymous}
+
+
+def render_html(report: Dict[str, Any]) -> str:
     try:
-        data = json.dumps({"series": series, "failures": failures}, separators=(",", ":"), allow_nan=False)
+        data = json.dumps(report, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
     except ValueError as exc:
         raise PingFlowError("the report contains non-finite data") from exc
-    # Keep labels and other untrusted input from ending the inert JSON script element.
-    data = data.replace("<", "\\u003c")
-    write_artifact(path, lambda file: file.write(REPORT_HTML.replace("<!-- data -->", data)))
+    return REPORT_HTML.replace("<!-- data -->", data)
+
+
+def render_svg(report: Dict[str, Any]) -> str:
+    series = report["series"]
+    bandwidth = report["bandwidth"]
+    width, left, right = 1040, 68, 1016
+    top = 92 + ((len(series) + 2) // 3) * 21
+    bottom = top + 280
+    event_top = bottom + 50
+    quality_end = event_top + len(series) * 15 + 30 if series or not bandwidth else 52
+    height = quality_end + (54 + 190 * len(bandwidth) if bandwidth else 0)
+    paper, ink, grid, red = "#f8fbfa", "#172525", "#c4d2cd", "#b03023"
+    svg = ElementTree.Element("svg", {"xmlns": "http://www.w3.org/2000/svg", "width": str(width),
+                                     "height": str(height), "viewBox": "0 0 {} {}".format(width, height)})
+
+    def node(tag: str, text: Optional[str] = None, **attributes: Any) -> Any:
+        element = ElementTree.SubElement(svg, tag, {key.replace("_", "-"): str(value) for key, value in attributes.items()})
+        element.text = text
+        return element
+
+    def label(text: str, x: float, y: float, **attributes: Any) -> Any:
+        return node("text", text, x=x, y=y, fill=ink, font_family="monospace", font_size=12, **attributes)
+
+    def line(x1: float, y1: float, x2: float, y2: float, color: str = grid) -> None:
+        node("line", x1=x1, y1=y1, x2=x2, y2=y2, stroke=color)
+
+    total = max((item["duration"] for item in series), default=0) or 1
+    maximum = max((row["rtt_ms"] or 0 for item in series for row in item["samples"]), default=0)
+    ceiling = (maximum or 1) * 1.08
+
+    def x(time: float) -> float:
+        return left + time / total * (right - left)
+
+    def y(rtt: float) -> float:
+        return bottom - rtt / ceiling * (bottom - top)
+
+    node("title", "PingFlow TCP — Comparison")
+    node("rect", width=width, height=height, fill=paper)
+    node("text", "PingFlow TCP — Comparison", x=left, y=38, fill=ink, font_family="Georgia, serif", font_size=25)
+    if bandwidth:
+        label("Bandwidth · receiver throughput (Mbps)", left, quality_end + 24, font_weight="bold")
+        label("UPLOAD", left + 156, quality_end + 44)
+        label("DOWNLOAD", left + 582, quality_end + 44)
+        maximum_bps = max((group[direction]["receiver_bps"] or 0 for target in bandwidth
+                           for group in target["groups"] for direction in SPEED_DIRECTIONS), default=0) or 1
+        for index, target in enumerate(bandwidth):
+            row = quality_end + 66 + index * 190
+            label(target["label"][:102], left, row, font_weight="bold")
+            for group in target["groups"]:
+                row += 42
+                label(group["label"], left, row)
+                for column, (direction, color) in enumerate(zip(SPEED_DIRECTIONS, REPORT_COLORS)):
+                    stage = group[direction]
+                    base_x = left + 156 + column * 426
+                    bps = stage["receiver_bps"]
+                    node("rect", x=base_x, y=row - 9, width=182, height=9, fill=grid)
+                    if bps is not None:
+                        node("rect", x=base_x, y=row - 9, width=182 * bps / maximum_bps, height=9, fill=color)
+                    label("{:.3g}".format(bps / 1e6) if bps is not None else "n/a", base_x + 191, row)
+                    if group["transport"] == "udp":
+                        loss = "{:.2f}%".format(stage["loss_percent"]) if stage["loss_percent"] is not None else "n/a"
+                        jitter = "{:.3f} ms".format(stage["jitter_ms"]) if stage["jitter_ms"] is not None else "n/a"
+                        label("Loss {} · jitter {}".format(loss, jitter), base_x, row + 17)
+                    elif stage["sender_retransmissions"] is not None:
+                        label("{} retransmissions".format(stage["sender_retransmissions"]), base_x, row + 17)
+    if not series and bandwidth:
+        return ElementTree.tostring(svg, encoding="unicode") + "\n"
+    label("Request/response RTT (ms)", left, top - 12)
+    for tick in range(5):
+        value = ceiling * tick / 4
+        second = total * tick / 4
+        line(left, y(value), right, y(value))
+        label("{:.3g}".format(value), left - 8, y(value) + 4, text_anchor="end")
+        anchor = "start" if tick == 0 else "end" if tick == 4 else "middle"
+        label("{:.4g} s".format(second), x(second), bottom + 19, text_anchor=anchor)
+    if not maximum:
+        label("No completed RTT samples", left + 12, top + 26)
+    if series:
+        label("Observed retransmissions", left, event_top - 10)
+    for index, item in enumerate(series):
+        color = item["color"]
+        legend_x, legend_y = left + index % 3 * 318, 66 + index // 3 * 21
+        line(legend_x, legend_y - 4, legend_x + 12, legend_y - 4, color)
+        name = item["legend"]
+        p99 = "{:.3g} ms P99".format(item["p99"]) if item["p99"] is not None else "P99 n/a"
+        legend = label("{} · {}".format(name if len(name) <= 28 else name[:27] + "…", p99), legend_x + 16, legend_y)
+        ElementTree.SubElement(legend, "title").text = name
+        lane = event_top + index * 15
+        line(left - 10, lane, left - 4, lane, color)
+        line(left, lane, right, lane)
+        path, events, previous = [], {}, None
+        for sample in chart_samples(item["samples"], 1600):
+            rtt, connection = sample["rtt_ms"], sample.get("connection")
+            px = x(sample["ended_s"])
+            if rtt is not None:
+                new_segment = previous is None or connection != previous.get("connection") or previous["rtt_ms"] is None
+                path.append("{}{:0.2f},{:0.2f}{}".format("M" if new_segment else "L", px, y(rtt), "h.01" if new_segment else ""))
+            if retransmissions(sample):
+                pixel = round(px)
+                last = events.get(pixel)
+                if last is None or (rtt or 0) > (last["rtt_ms"] or 0):
+                    events[pixel] = sample
+            previous = sample
+        if path:
+            node("path", d=" ".join(path), stroke=color, stroke_width=1.6, stroke_linecap="round", fill="none")
+        for pixel, event in events.items():
+            node("circle", cx=pixel, cy=lane, r=2.8, fill=red)
+            if event["rtt_ms"] is not None:
+                node("circle", cx=pixel, cy=y(event["rtt_ms"]), r=3.8, fill=paper, stroke=red, stroke_width=1.5)
+    return ElementTree.tostring(svg, encoding="unicode") + "\n"
+
+
+def write_visual_reports(documents: Sequence[Dict[str, Any]], html: Optional[str], svg: Optional[str]) -> None:
+    report = build_report_data(documents)
+    if html:
+        write_artifact(html, lambda file: file.write(render_html(report)))
+    if svg:
+        write_artifact(svg, lambda file: file.write(render_svg(report)))
+
+
+class NoUploadRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None
+
+
+def upload_origin(url: str) -> Tuple[str, str, int]:
+    if not url.isprintable() or any(character.isspace() for character in url):
+        raise ValueError("the URL cannot contain whitespace or control characters")
+    parsed = urlsplit(url)
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
+        raise ValueError("expected a URL without credentials, query or fragment")
+    if parsed.scheme == "https":
+        return parsed.scheme, parsed.hostname, parsed.port or 443
+    if parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "::1", "localhost"):
+        return parsed.scheme, parsed.hostname, parsed.port or 80
+    raise ValueError("use HTTPS, or HTTP on loopback for local development")
+
+
+def confirm_upload(url: str) -> bool:
+    prompt = "\nShare to {} with target addresses and labels removed.\nUpload shareable report? [y/N] ".format(urlsplit(url).netloc)
+    try:
+        # Download-and-run launchers use stdin to load the Python program.
+        with open("/dev/tty", "r+b", buffering=0) as terminal:
+            terminal.write(prompt.encode("utf-8"))
+            return terminal.readline(64).strip().lower() in (b"y", b"yes")
+    except OSError:
+        return False
+
+
+def upload_report(url: str, body: bytes, token: Optional[str]) -> str:
+    if len(body) > SHARE_MAX_BYTES:
+        raise PingFlowError("the shareable report exceeds the upload size limit")
+    headers = {"Content-Type": "text/html; charset=utf-8", "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    request = Request(url, data=body, headers=headers, method="POST")
+    try:
+        with build_opener(NoUploadRedirect()).open(request, timeout=10) as response:
+            data = json.loads(response.read(4096))
+        link = data["url"]
+        if upload_origin(link) != upload_origin(url):
+            raise ValueError("the report link has a different origin")
+        return link
+    except HTTPError as exc:
+        raise PingFlowError("the report host returned HTTP {}".format(exc.code)) from exc
+    except (OSError, ValueError, AttributeError, TypeError, KeyError) as exc:
+        raise PingFlowError("the report host did not return a valid link") from exc
+
+
+def offer_upload(url: str, document: Dict[str, Any]) -> None:
+    if not confirm_upload(url):
+        return
+    try:
+        body = render_html(build_report_data([document], anonymous=True)).encode("utf-8")
+        link = upload_report(url, body, os.environ.get("PINGFLOW_UPLOAD_TOKEN"))
+    except PingFlowError as exc:
+        print("Share unavailable: {}".format(exc), file=sys.stderr)
+    else:
+        print("Shareable report: {}".format(link))
 
 
 REPORT_HTML = r'''<!doctype html>
@@ -1107,6 +1696,7 @@ REPORT_HTML = r'''<!doctype html>
   h1 { font: 500 clamp(30px, 5vw, 57px)/1.06 Georgia, serif; letter-spacing: -.055em; margin: 0 0 14px; }
   h1 span { color: var(--muted); }
   h2 { font-size: 17px; margin: 0; }
+  [hidden] { display: none !important; }
   p { color: var(--muted); margin: 0; }
   .series { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr)); gap: 10px; margin: 25px 0 18px; }
   article { background: #f8fbfa; border-top: 3px solid var(--series); padding: 13px 15px; min-width: 0; }
@@ -1126,13 +1716,25 @@ REPORT_HTML = r'''<!doctype html>
   #readout { padding: 8px 16px; min-height: 44px; overflow-wrap: anywhere; border-top: 1px solid var(--line); }
   #readout div + div { margin-top: 6px; }
   .notes { margin: 12px 0; font-size: 13px; }
+  #bandwidth { margin-top: 22px; }
+  #bandwidth .toolbar { justify-content: space-between; }
+  #bandwidth article { border: 0; overflow-wrap: anywhere; padding: 12px 16px 16px; }
+  #bandwidth article + article { border-top: 1px solid var(--line); }
+  #bandwidth h3 { margin: 0 0 8px; font-size: 15px; }
+  #bandwidth h4 { margin: 0; font-size: 13px; }
+  .speed-row { padding: 9px 0; border-top: 1px solid var(--line); }
+  .speed-directions { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 4px; }
+  .speed-reading { font: 600 13px/1.5 ui-monospace, monospace; }
+  .speed-track { height: 7px; background: #e6eeeb; margin: 4px 0; }
+  .speed-bar { height: 100%; background: #006c66; }
+  .speed-bar.download { background: #3d51aa; }
   #failures { margin-top: 12px; color: #8e3025; overflow-wrap: anywhere; }
 </style>
 <main>
   <h1>PingFlow TCP <span>— Comparison</span></h1>
-  <p>Persistent request/response RTT, aligned by elapsed time for each run.</p>
+  <p id="timeline-note">Persistent request/response RTT, aligned by elapsed time since the start of each test run.</p>
   <div id="series" class="series"></div>
-  <section class="panel" aria-labelledby="timeline">
+  <section class="panel" id="quality-panel" aria-labelledby="timeline">
     <div class="toolbar">
       <h2 id="timeline">Delay and retransmissions</h2>
       <button id="reset" type="button">Reset zoom</button>
@@ -1145,7 +1747,11 @@ REPORT_HTML = r'''<!doctype html>
     <svg id="chart" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="img" aria-label="RTT and retransmissions over time. Use left and right arrows to inspect samples."></svg>
     <div id="readout"></div>
   </section>
-  <p class="notes">Red rings mark samples with observed retransmissions. The event strip includes failed samples. Inspect a point for direction, SRTT and CWND. Server snapshots can capture traffic between echoes, so a spike and a nearby event show timing overlap.</p>
+  <p class="notes" id="quality-notes">Red rings mark samples with observed retransmissions. The event strip includes failed samples. Inspect a point for direction, SRTT and CWND. Server snapshots can capture traffic between echoes, so a spike and a nearby event show timing overlap.</p>
+  <section id="bandwidth" class="panel" aria-labelledby="throughput-heading" hidden>
+    <div class="toolbar"><h2 id="throughput-heading">Bandwidth</h2><p>Receiver throughput · Mbps</p></div>
+    <div id="speed-targets"></div>
+  </section>
   <ul id="failures" hidden></ul>
 </main>
 <script id="data" type="application/json"><!-- data --></script>
@@ -1156,7 +1762,6 @@ const chart = document.getElementById("chart");
 const readout = document.getElementById("readout");
 const zoom = document.getElementById("zoom");
 const position = document.getElementById("position");
-const colors = ["#006c66", "#3d51aa", "#8f3974", "#78520e", "#3f742c", "#62409d"];
 const paper = "#f8fbfa", ink = "#172525", grid = "#c4d2cd", red = "#b03023";
 const ns = "http://www.w3.org/2000/svg";
 const display = (value, unit = "") => value == null ? "n/a" : `${value.toLocaleString(undefined, {maximumFractionDigits: 3})}${unit}`;
@@ -1174,8 +1779,16 @@ function tag(parent, name, text, attributes = {}) {
   return node;
 }
 
-for (const [index, item] of data.series.entries()) {
-  item.color = colors[index % colors.length];
+const timelineNote = document.getElementById("timeline-note");
+const speedOnly = data.bandwidth.length !== 0 && data.series.length === 0;
+if (speedOnly) {
+  for (const id of ["series", "quality-panel", "quality-notes"]) document.getElementById(id).hidden = true;
+  timelineNote.textContent = "Upload and download are measured separately.";
+}
+if (data.anonymous) timelineNote.textContent += " Target names are hidden.";
+if (data.series.some(item => item.decimated)) timelineNote.textContent += " Dense series are condensed for display.";
+
+for (const item of data.series) {
   item.enabled = true;
   const card = tag(document.getElementById("series"), "article", null, {style: `--series:${item.color}`});
   const label = tag(card, "label");
@@ -1183,6 +1796,7 @@ for (const [index, item] of data.series.entries()) {
   tag(label, "span", item.label);
   tag(card, "p", item.description);
   tag(card, "strong", `${display(item.p99, " ms")} P99`);
+  tag(card, "p", `Median echo ${display(item.median, " ms")}`);
   tag(card, "p", `TCP connect median ${display(item.connect, " ms")} · ${item.reconnects} reconnects`);
   const sides = ["client", "server"].map(side => {
     const stats = item.tcp?.[side];
@@ -1192,6 +1806,37 @@ for (const [index, item] of data.series.entries()) {
   });
   tag(card, "p", `Retransmissions · ${sides.join(" / ")}`);
   checkbox.addEventListener("change", () => { item.enabled = checkbox.checked; draw(); });
+}
+if (data.bandwidth.length) {
+  document.getElementById("bandwidth").hidden = false;
+  const directions = ["upload", "download"];
+  const maximum = data.bandwidth.reduce((outer, target) => target.groups.reduce((inner, group) =>
+    Math.max(inner, group.upload.receiver_bps ?? 0, group.download.receiver_bps ?? 0), outer), 0) || 1;
+  for (const target of data.bandwidth) {
+    const card = tag(document.getElementById("speed-targets"), "article");
+    tag(card, "h3", target.label);
+    for (const group of target.groups) {
+      const row = tag(card, "div", null, {class: "speed-row"});
+      tag(row, "h4", group.label);
+      const pair = tag(row, "div", null, {class: "speed-directions"});
+      for (const direction of directions) {
+        const reading = group[direction];
+        const cell = tag(pair, "div");
+        const name = direction === "upload" ? "Upload" : "Download";
+        const bps = reading.receiver_bps;
+        const speed = bps == null ? (reading.status === "skipped" ? "Skipped" : "n/a") : display(bps / 1e6, " Mbps");
+        tag(cell, "div", `${name} ${speed}`, {class: "speed-reading"});
+        const track = tag(cell, "div", null, {class: "speed-track", "aria-hidden": "true"});
+        tag(track, "div", null, {class: `speed-bar ${direction}`, style: `width:${(bps ?? 0) / maximum * 100}%`});
+        if (group.transport === "udp") {
+          tag(cell, "p", `Loss ${display(reading.loss_percent, "%")} · Jitter ${display(reading.jitter_ms, " ms")}`);
+          if (reading.target_rate_bps != null) tag(cell, "p", `Target ${display(reading.target_rate_bps / 1e6, " Mbps")}`);
+        } else {
+          tag(cell, "p", `Sender retransmissions ${display(reading.sender_retransmissions)}`);
+        }
+      }
+    }
+  }
 }
 const failureList = document.getElementById("failures");
 for (const failure of data.failures) tag(failureList, "li", String(failure));
@@ -1245,7 +1890,7 @@ function draw() {
     const px = left + index % legendColumns * textWidth;
     const py = 41 + Math.floor(index / legendColumns) * 19;
     const length = stacked ? 15 : 19;
-    const name = item.label.length > length ? `${item.label.slice(0, length - 1)}…` : item.label;
+    const name = item.legend.length > length ? `${item.legend.slice(0, length - 1)}…` : item.legend;
     line(px, py - 4, px + 12, py - 4, {stroke: item.color, "stroke-width": 3});
     label(px + 17, py, name);
   });
@@ -1365,8 +2010,10 @@ document.getElementById("export").addEventListener("click", () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
-window.addEventListener("resize", draw);
-draw();
+if (!speedOnly) {
+  window.addEventListener("resize", draw);
+  draw();
+}
 </script>
 </html>
 '''
@@ -1382,8 +2029,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("-s", "--server", action="store_true", help="run as server")
-    mode.add_argument("-c", "--client", metavar="HOST", help="run as client")
-    mode.add_argument("--report", nargs="+", metavar="RUN.json", help="compare raw JSON files offline (requires --html)")
+    mode.add_argument("-c", "--client", metavar="HOST[,HOST...]", help="test one host or compare comma-separated hosts in parallel")
+    mode.add_argument("--report", nargs="+", metavar="RUN.json", help="compare raw JSON files offline (requires --html or --svg)")
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument("--full", action="store_const", const="full", dest="profile",
+                         help="measure connection quality then bandwidth, or start both server listeners")
+    profile.add_argument("--speed", action="store_const", const="speed", dest="profile",
+                         help="measure bandwidth only, or start an iperf3 listener")
+    parser.set_defaults(profile="quality")
 
     family = parser.add_mutually_exclusive_group()
     family.add_argument(
@@ -1412,6 +2065,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-p", "--port", type=int, default=DEFAULT_PORT, help="server port"
     )
+    parser.add_argument("--iperf-port", type=int, default=DEFAULT_IPERF_PORT,
+                        help="iperf3 TCP/UDP port (default: 5201)")
+    parser.add_argument("--iperf-bind", metavar="ADDRESS", help="bind the managed iperf3 server to one address")
+    parser.add_argument("--speed-time", type=int, metavar="SECONDS",
+                        help="duration of each unidirectional bandwidth stage (default: 10)")
+    parser.add_argument("--udp-rate", type=parse_bitrate, metavar="RATE",
+                        help="target UDP bits/s in both directions, e.g. 150M (default: adapt from TCP)")
     limit = parser.add_mutually_exclusive_group()
     limit.add_argument(
         "-t",
@@ -1452,9 +2112,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="length",
         type=int,
         metavar="BYTES",
-        help="application payload size in bytes (default: {})".format(
-            DEFAULT_PAYLOAD
-        ),
+        help="test one application payload size (default: 32 B and 1300 B)",
     )
     size_group.add_argument(
         "--sizes",
@@ -1499,13 +2157,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-J", "--json", action="store_true", help="emit machine-readable JSON"
     )
-    parser.add_argument("--tcp-info", action="store_true", help="measure client and server TCP telemetry")
-    parser.add_argument("--chart", action="store_true", help="plot recent per-window RTT peaks in the terminal")
+    telemetry = parser.add_mutually_exclusive_group()
+    telemetry.add_argument("--tcp-info", action="store_true", default=None, help="measure client and server TCP telemetry (default)")
+    telemetry.add_argument("--no-tcp-info", action="store_false", dest="tcp_info", help="use the plain echo protocol")
+    chart = parser.add_mutually_exclusive_group()
+    chart.add_argument("--chart", action="store_true", default=None, help="plot recent per-window RTT peaks (default in normal output)")
+    chart.add_argument("--no-chart", action="store_false", dest="chart", help="print progress without the terminal chart")
     parser.add_argument("--label", help="name this run in exported reports")
     parser.add_argument("--raw", action="store_true", help="include per-attempt samples in --json output")
     parser.add_argument("--json-file", metavar="PATH", help="save raw samples and summaries as JSON")
     parser.add_argument("--csv", metavar="PATH", help="save raw samples as CSV")
     parser.add_argument("--html", metavar="PATH", help="save a standalone interactive HTML report with SVG export")
+    parser.add_argument("--svg", metavar="PATH", help="save a standalone SVG chart")
+    parser.add_argument("--output-dir", metavar="DIR", help="root folder for the automatic report bundle (default: pingflow-reports)")
+    parser.add_argument("--no-report", action="store_true", help="skip the automatic bundle and write only explicitly requested files")
+    sharing = parser.add_mutually_exclusive_group()
+    sharing.add_argument("--upload-url", metavar="URL", help="share endpoint (or PINGFLOW_UPLOAD_URL), asks before uploading")
+    sharing.add_argument("--no-upload", action="store_true", help="disable the share prompt")
     parser.add_argument(
         "-v",
         "--verbose",
@@ -1521,6 +2189,27 @@ def build_parser() -> argparse.ArgumentParser:
 def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
+    if not 1 <= args.iperf_port <= 65535:
+        parser.error("iperf-port must be between 1 and 65535")
+    if args.report and args.profile != "quality":
+        parser.error("--full and --speed require --client or --server")
+    if args.server and args.profile == "full" and args.port == args.iperf_port:
+        parser.error("the echo and iperf3 listeners require different ports")
+    if args.iperf_bind and (not args.server or args.profile == "quality"):
+        parser.error("--iperf-bind requires --server with --full or --speed")
+    if args.client is not None and args.profile == "speed":
+        if args.count is not None:
+            parser.error("--count measures echo samples, which are not part of --speed")
+        if args.duration is not None:
+            if args.speed_time is not None or not args.duration.is_integer():
+                parser.error("with --speed, use one whole-second value via --time or --speed-time")
+            args.speed_time = int(args.duration)
+    if (args.speed_time is not None or args.udp_rate is not None) and (args.client is None or args.profile == "quality"):
+        parser.error("--speed-time and --udp-rate require --client with --full or --speed")
+    if args.speed_time is not None and not 1 <= args.speed_time <= 86400:
+        parser.error("speed-time must be between 1 and 86400 seconds")
+    if args.speed_time is None:
+        args.speed_time = DEFAULT_SPEED_SECONDS
     if args.count is not None and args.count < 1:
         parser.error("count must be at least 1")
     if args.duration is not None and (not math.isfinite(args.duration) or args.duration <= 0):
@@ -1547,30 +2236,54 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
             )
         args.sizes = [args.length]
     elif args.sizes is None:
-        args.sizes = [DEFAULT_PAYLOAD]
+        args.sizes = list(DEFAULT_PAYLOADS)
 
     if args.server and args.json:
         parser.error("--json is only available in client mode")
     if args.server and args.verbose:
         parser.error("--verbose is only available in client mode")
-    if not args.client and any((args.tcp_info, args.chart, args.label, args.raw, args.json_file, args.csv)):
-        parser.error("--tcp-info, --chart, --label, --raw, --json-file and --csv require --client")
-    if args.report and not args.html:
-        parser.error("--report requires --html")
+    client_mode = args.client is not None
+    if not client_mode and (args.tcp_info is not None or args.chart is not None or any((
+        args.label, args.raw, args.json_file, args.csv, args.output_dir, args.no_report, args.upload_url, args.no_upload,
+    ))):
+        parser.error("TCP telemetry, terminal chart, bundle and sharing options require --client")
+    if args.report and not (args.html or args.svg):
+        parser.error("--report requires --html or --svg")
     if args.report and (args.json or args.verbose):
         parser.error("--report writes an HTML file and does not accept --json or --verbose")
-    if args.server and args.html:
-        parser.error("--html requires --client or --report")
+    if args.server and (args.html or args.svg):
+        parser.error("--html and --svg require --client or --report")
     if args.raw and not args.json:
         parser.error("--raw requires --json")
-    if args.chart and (args.json or args.verbose):
+    if args.chart is True and (args.json or args.verbose):
         parser.error("--chart requires normal progress output")
-    output_paths = [Path(path).resolve() for path in (args.json_file, args.csv, args.html) if path]
+    if args.no_report and args.output_dir is not None:
+        parser.error("--output-dir requires the automatic report bundle")
+    output_paths = [Path(path).resolve() for path in (args.json_file, args.csv, args.html, args.svg) if path]
     if len(set(output_paths)) != len(output_paths):
         parser.error("output files must have distinct paths")
     if args.report and set(output_paths).intersection(Path(path).resolve() for path in args.report):
         parser.error("the report output cannot overwrite an input file")
-    args.collect_samples = bool(args.raw or args.json_file or args.csv or args.html)
+    if client_mode:
+        hosts = [host.strip() for host in args.client.split(",")]
+        if not all(hosts):
+            parser.error("--client requires a host in every comma-separated position")
+        args.clients = list(dict.fromkeys(hosts))
+        if args.label is not None and not args.label.isprintable():
+            parser.error("--label requires printable text")
+        args.tcp_info = args.tcp_info is not False
+        args.chart = args.chart if args.chart is not None else not (args.json or args.verbose)
+        args.auto_report = not args.no_report and (not args.json or args.output_dir is not None)
+        if args.no_upload or args.json:
+            args.upload_url = None
+        else:
+            args.upload_url = args.upload_url or os.environ.get("PINGFLOW_UPLOAD_URL")
+        if args.upload_url:
+            try:
+                upload_origin(args.upload_url)
+            except ValueError as exc:
+                parser.error("invalid upload URL: {}".format(exc))
+        args.collect_samples = bool(args.raw or output_paths or args.auto_report or args.upload_url)
     if args.server and args.family_mode == "auto":
         args.family_mode = "both"
 
@@ -1581,12 +2294,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     validate_args(parser, args)
     try:
         if args.report:
-            write_report(args.html, [read_raw_document(path) for path in args.report])
+            write_visual_reports([read_raw_document(path) for path in args.report], args.html, args.svg)
             return 0
-        return run_server(args) if args.server else run_client(args)
+        if args.server:
+            return run_server(args) if args.profile == "quality" else run_managed_server(args)
+        return run_client(args)
     except PingFlowError as exc:
         print("pingflow: error: {}".format(exc), file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("\nPingFlow interrupted.", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":
