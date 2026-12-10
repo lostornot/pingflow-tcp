@@ -85,7 +85,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- 
 curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- -c VPS_IP
 ```
 
-Replace `VPS_IP` with your VPS address or hostname. The foreground server listens on TCP 39001 by default; press Ctrl+C when finished. The runner downloads a tagged program, verifies its SHA-256 and runs it without installing it. The bootstrap script is fetched from the main branch; review [its source](i) before running it if desired. No sudo is needed for the runner itself.
+Replace `VPS_IP` with your VPS address or hostname. The foreground server listens on TCP 39001 by default; press Ctrl+C when finished. The runner downloads PingFlow v0.3.0, verifies its SHA-256 and runs it without installing it. The bootstrap script is fetched from the main branch; review [its source](i) before running it if desired. No sudo is needed for the runner itself.
 
 ## What the results look like
 

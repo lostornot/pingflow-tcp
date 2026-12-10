@@ -95,7 +95,7 @@ pingflow -c VPS_IP --warmup 0 --sizes 32,1300 -v
 
 ## 快速开始：一行下载并运行
 
-无需预先安装，也无需 `sudo`。下面的短入口通过 jsDelivr 下载固定版本的程序并
+无需预先安装，也无需 `sudo`。下面的短入口通过 jsDelivr 下载 PingFlow v0.3.0 并
 校验 SHA-256（入口脚本本身来自 main，执行前可先查看 [源码](i)），用户侧下载过程不需要连接 GitHub。
 
 在 VPS 上一行下载并启动服务端：
