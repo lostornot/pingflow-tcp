@@ -177,7 +177,7 @@ function domesticChart(report, family) {
       text(`成功 ${item.completed}/${item.attempted}`,x,y+38,13,success?"#08775b":"#a14a14");
     });
   }
-  text("节点来源：TcpQuality getNodes · 仅建连探测，不代表 TCP 长连接、丢包率或运营商整体质量。",left,height-23,12,"#465b57");
+  text("仅建连探测，不代表 TCP 长连接、丢包率或运营商整体质量。",left,height-23,12,"#465b57");
   return `<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><title>国内三网 TCP 建连探测 · ${family}</title><rect width="${width}" height="${height}" fill="#f8fbfa"/><g font-family="system-ui,'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif">${parts.join("")}</g></svg>`;
 }
 
