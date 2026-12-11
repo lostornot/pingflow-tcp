@@ -405,6 +405,7 @@ class QuickModeTests(unittest.TestCase):
                     patch("subprocess.call") as run_client:
                 self.assertEqual(run_ssh(["--ssh", "root@127.0.0.1"]), 130)
         self.assertTrue(spawn.call_args.kwargs["start_new_session"])
+        self.assertEqual(spawn.call_args.kwargs["stdin"], subprocess.DEVNULL)
         cleanup.assert_called_once_with(remote)
         run_client.assert_not_called()
 

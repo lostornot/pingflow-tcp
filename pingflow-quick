@@ -845,6 +845,7 @@ def run_ssh_mode(raw: Sequence[str]) -> int:
     print("正在通过 SSH 在 {} 临时启动 PingFlow 服务端...".format(ssh_spec), flush=True)
     remote = subprocess.Popen(
         ssh_cmd,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
