@@ -154,3 +154,31 @@ test("http_keepalive reports are clearly distinguished in SVG charts", async () 
   assert.match(svg, /HTTP Keep-Alive Cloudflare · 1\.1\.\*\.\*/);
   assert.match(svg, /HTTP Keep-Alive 请求—响应延迟（ms）/);
 });
+
+
+test("domestic TCP connect reports keep failed nodes, recalculate percentiles and render carrier matrix", async () => {
+  const env = resource();
+  const node = (carrier, values) => ({
+    measurement_type: "tcp_connect", region: "北京", carrier, family: "IPv4",
+    target: `北京 ${carrier} · 203.0.*.*`, attempted: values.length,
+    completed: values.filter(v => v !== null).length, median: 999,
+    samples: values.map((v,i)=>({started_s:i,ended_s:i+.1,rtt_ms:v,connection:i+1,outcome:v===null?"timeout":"success"}))
+  });
+  const input = {measurement_type:"tcp_connect",series:[node("联通",[20,40,null]),node("电信",[null,null])],bandwidth:[],failures:[]};
+  const response = await upload(input, env);
+  assert.equal(response.status, 201);
+  const {url} = await response.json();
+  const report = [...env.records.values()].map(JSON.parse)[0];
+  assert.equal(report.measurement_type, "tcp_connect");
+  assert.equal(report.series[0].median, 30);
+  assert.equal(report.series[1].completed, 0);
+  const html = await (await worker.fetch(new Request(url), env)).text();
+  assert.match(html,/国内三网 · TCP 建连探测/);
+  const svg = await (await worker.fetch(new Request(url+"/ipv4.svg"),env)).text();
+  assert.match(svg,/国内三网 TCP 建连探测/);
+  assert.match(svg,/30 \/ 39 \/ 39.8/);
+  assert.match(svg,/不可达/);
+  assert.doesNotMatch(svg,/双端重传/);
+  const duplicate = {...input,series:[input.series[0],input.series[0]]};
+  assert.equal((await upload(duplicate,env)).status,400);
+});

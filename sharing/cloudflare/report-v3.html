@@ -1214,6 +1214,22 @@
       break-inside: avoid;
     }
   }
+
+.domestic-wrap { display:grid; gap:16px; }
+.domestic-panel { padding:18px; border-radius:14px; background:var(--surface); border:1px solid var(--border, #dbe3ea); }
+.domestic-panel h3 { margin:0 0 12px; font-size:17px; }
+.domestic-scroll { overflow-x:auto; }
+.domestic-table { border-collapse:collapse; width:100%; min-width:530px; font-variant-numeric:tabular-nums; }
+.domestic-table th,.domestic-table td { border-bottom:1px solid var(--border, #dbe3ea); text-align:left; padding:11px 9px; }
+.domestic-table th { font-size:13px; font-weight:650; }
+.domestic-table td { font-size:13px; }
+.domestic-table td strong { display:block; font-size:15px; font-weight:650; white-space:nowrap; }
+.domestic-table small { display:block; margin-top:4px; color:var(--muted,#718095); font-size:11px; }
+.domestic-table td[data-state="failed"] strong { color:#d45545; }
+.domestic-table td[data-state="partial"] small { color:#bb8129; }
+.domestic-table td[data-state="ok"] small { color:#15866b; }
+.domestic-note { font-size:12px; color:var(--muted,#718095); margin:4px 0 16px; }
+@media(max-width:550px) { .domestic-panel { padding:10px; } .domestic-table { min-width:470px; } .domestic-table td,.domestic-table th { padding:9px 5px; } .domestic-table td strong { font-size:13px; } }
 </style>
 </head>
 <body>
@@ -1348,6 +1364,7 @@ let theme = ["light", "dark"].includes(preferredTheme)
 
 let scaleMode = "linear";
 let showRefLines = true;
+let redrawTheme = () => {};
 
 function setPreference(key, value) {
   if (value) prefs.set(key, value);
@@ -1377,11 +1394,7 @@ themeButton.addEventListener("click", () => {
   theme = theme === "dark" ? "light" : "dark";
   setPreference("theme", theme);
   applyTheme();
-  if (!speedOnly) {
-    const selectedTime = cursor;
-    draw();
-    if (selectedTime != null) inspect(selectedTime);
-  }
+  redrawTheme();
 });
 
 const textId = (id, en, cn) => {
@@ -1523,6 +1536,59 @@ if (hosted && families.length) {
   });
 }
 
+const isDomestic = data.measurement_type === "tcp_connect";
+if (isDomestic) {
+  textId("report-title", "China · Three-carrier TCP connect report", "国内三网 · TCP 建连探测");
+  textId("timeline-note", "Single-host connection probes to regional Chinese carrier nodes. No persistent-flow or throughput measurement.", "单机探测国内不同地区的三网节点，测量 TCP 建连耗时与成功率；不代表长连接重传或带宽。");
+  textId("summary-title", "Regional comparison", "各地区三网对比");
+  textId("footer-note", "Node inventory: TcpQuality getNodes. Independent measurement; not affiliated with TcpQuality.", "节点清单来源：TcpQuality getNodes。独立测量，非 TcpQuality 官方项目。");
+  document.getElementById("quality-panel").hidden = true;
+  document.getElementById("quality-notes").hidden = true;
+  document.getElementById("bandwidth").hidden = true;
+  const regionNames = {"北京":"Beijing","天津":"Tianjin","河北":"Hebei","山西":"Shanxi","内蒙古":"Inner Mongolia","辽宁":"Liaoning","吉林":"Jilin","黑龙江":"Heilongjiang","上海":"Shanghai","江苏":"Jiangsu","浙江":"Zhejiang","安徽":"Anhui","福建":"Fujian","江西":"Jiangxi","山东":"Shandong","河南":"Henan","湖北":"Hubei","湖南":"Hunan","广东":"Guangdong","广西":"Guangxi","海南":"Hainan","重庆":"Chongqing","四川":"Sichuan","贵州":"Guizhou","云南":"Yunnan","西藏":"Tibet","陕西":"Shaanxi","甘肃":"Gansu","青海":"Qinghai","宁夏":"Ningxia","新疆":"Xinjiang"};
+  const carrierNames = {"电信":"Telecom","联通":"Unicom","移动":"Mobile"};
+  const carriers = Object.keys(carrierNames);
+  const regionList = [...new Set(data.series.map(s => s.region))];
+  const fams = ["IPv4","IPv6"].filter(f => data.series.some(s => s.family === f));
+  const attempts = data.series.reduce((a,s)=>a+s.attempted,0);
+  const successes = data.series.reduce((a,s)=>a+s.completed,0);
+  const strip = document.getElementById("kpi-strip");
+  for (const [label,value,sub] of [
+    [t("Regions","测试地区"), regionList.length, t("Regional inventory","省级节点")],
+    [t("Nodes","测试节点"), data.series.length, fams.join(" / ")],
+    [t("Successful connects","建连成功"), `${successes}/${attempts}`, t("Not packet loss","非 IP 丢包率")],
+  ]) {
+    const card=tag(strip,"div",null,{class:"kpi-card"});
+    tag(card,"div",label,{class:"kpi-label"});
+    tag(card,"div",String(value),{class:"kpi-value"});
+    tag(card,"div",sub,{class:"kpi-sub"});
+  }
+  const container=document.getElementById("series");
+  container.className="domestic-wrap";
+  tag(container,"p",t("Each cell: P50 / P95 / P99 (ms), followed by successful attempts. Small sample percentiles are descriptive only. Unreachable may include local routing or firewall failures.","每格：P50 / P95 / P99（ms），下方为成功次数/尝试次数。少量样本的百分位仅供参考；不可达也可能由本地路由或防火墙造成。"),{class:"domestic-note"});
+  for (const family of fams) {
+    const panel=tag(container,"section",null,{class:"domestic-panel"});
+    tag(panel,"h3",family);
+    const scroll=tag(panel,"div",null,{class:"domestic-scroll",tabindex:"0","aria-label":family});
+    const table=tag(scroll,"table",null,{class:"domestic-table"});
+    const header=tag(tag(table,"thead"),"tr");
+    tag(header,"th",t("Region","地区"),{scope:"col"});
+    for (const carrier of carriers) tag(header,"th",t(carrierNames[carrier],carrier),{scope:"col"});
+    const tbody=tag(table,"tbody");
+    for (const region of regionList) {
+      const row=tag(tbody,"tr");
+      tag(row,"th",t(regionNames[region]||region,region),{scope:"row"});
+      for (const carrier of carriers) {
+        const item=data.series.find(s=>s.family===family&&s.region===region&&s.carrier===carrier);
+        const cell=tag(row,"td",null,{"data-state":!item?"missing":!item.completed?"failed":item.completed===item.attempted?"ok":"partial"});
+        if (!item) { tag(cell,"small",t("Not listed","未提供")); continue; }
+        const label=item.completed?[item.median,item.p95,item.p99].map(v=>display(v)).join(" / "):t("Unreachable","不可达");
+        tag(cell,"strong",label,{title:item.target});
+        tag(cell,"small",`${t("Success","成功")} ${item.completed}/${item.attempted}`);
+      }
+    }
+  }
+} else {
 const speedOnly = data.bandwidth.length !== 0 && data.series.length === 0;
 const timelineNote = document.getElementById("timeline-note");
 if (speedOnly) {
@@ -2234,8 +2300,10 @@ document.getElementById("export").addEventListener("click", () => {
 });
 
 if (!speedOnly) {
+  redrawTheme = () => { const selectedTime = cursor; draw(); if (selectedTime != null) inspect(selectedTime); };
   window.addEventListener("resize", draw);
   draw();
+}
 }
 </script>
 </body>

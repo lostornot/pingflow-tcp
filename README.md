@@ -28,7 +28,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/
 
 把 `VPS_HOST` 换成 VPS 的域名或 IP。域名默认测试解析到的 IPv4 和 IPv6，各取一个地址。TCP 39001 仅向可信测试客户端开放，测完按 Ctrl+C 停止服务。
 
-省略参数可打开快速菜单。支持单机 HTTP Keep-Alive 探测，也可通过已有 SSH 登录临时启动远端服务端。[快速模式用法](docs/USAGE.zh-CN.md#快速模式)
+省略参数可打开快速菜单。单机模式默认探测国内七个代表地区的电信、联通、移动节点（IPv4/IPv6 建连 RTT 和成功率），也可通过已有 SSH 登录临时启动远端服务端。[快速模式用法](docs/USAGE.zh-CN.md#快速模式)
 
 开测前的 `[Y/n]` 提示默认选择上传。回车或输入 `y`，测完会生成一份脱敏在线报告。输入 `n` 则仅在本机测试。报告默认中文，网页可切换 EN。在线分享无需账号，可一键复制为 NodeSeek 格式，IPv4 和 IPv6 各有一张中文图。
 

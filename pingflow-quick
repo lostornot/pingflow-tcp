@@ -5,6 +5,9 @@ enhanced server wrapper with real idle detection, and one-line SSH orchestrator.
 from __future__ import annotations
 
 import argparse
+import csv
+import io
+from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import json
 import math
@@ -30,14 +33,77 @@ DEFAULT_IDLE_TIMEOUT = 300
 DEFAULT_PROBE_DURATION = 10.0
 DEFAULT_CONNECT_PROBES = 5
 
-# Curated high-availability public HTTP/TLS endpoints for zero-server Keep-Alive probing.
-# Format: (Display Label, Hostname, Port, Path, Use TLS)
-DEFAULT_PUBLIC_TARGETS: List[Tuple[str, str, int, str, bool]] = [
-    ("Cloudflare", "1.1.1.1", 443, "/cdn-cgi/trace", True),
-    ("Cloudflare CDN", "speed.cloudflare.com", 443, "/__down?bytes=0", True),
-    ("Google Gstatic", "www.gstatic.com", 443, "/generate_204", True),
-    ("GitHub", "github.com", 443, "/robots.txt", True),
-]
+# TcpQuality publishes the regional CDN address/port inventory used for its
+# TCP connection probes. Fetch it once per run; do not assume HTTP support.
+DOMESTIC_NODE_URL = "https://tcpquality.ibsgss.uk/getNodes?format=tsv&scope=cdn"
+REGIONS = {
+    "bj": "北京", "tj": "天津", "he": "河北", "sx": "山西", "nm": "内蒙古",
+    "ln": "辽宁", "jl": "吉林", "hl": "黑龙江", "sh": "上海", "js": "江苏",
+    "zj": "浙江", "ah": "安徽", "fj": "福建", "jx": "江西", "sd": "山东",
+    "ha": "河南", "hb": "湖北", "hn": "湖南", "gd": "广东", "gx": "广西",
+    "hi": "海南", "cq": "重庆", "sc": "四川", "gz": "贵州", "yn": "云南",
+    "xz": "西藏", "sn": "陕西", "gs": "甘肃", "qh": "青海", "nx": "宁夏",
+    "xj": "新疆",
+}
+DEFAULT_REGIONS = ("北京", "上海", "广东", "湖北", "四川", "陕西", "辽宁")
+CARRIERS = ("电信", "联通", "移动")
+DOMESTIC_CONNECT_COUNT = 5
+DOMESTIC_CONNECT_WORKERS = 6
+
+
+def selected_regions(value: Optional[str]) -> Tuple[str, ...]:
+    if not value:
+        return DEFAULT_REGIONS
+    if value.lower() == "all":
+        return tuple(REGIONS.values())
+    out = []
+    for raw in value.split(","):
+        name = raw.strip()
+        region = REGIONS.get(name.lower(), name)
+        if region not in REGIONS.values():
+            raise ValueError("未知地区: {}".format(name))
+        if region not in out:
+            out.append(region)
+    if not out:
+        raise ValueError("至少指定一个地区")
+    return tuple(out)
+
+
+def parse_domestic_nodes(raw: str, regions: Sequence[str], family_mode: str
+                         ) -> List[Tuple[str, str, str, str, int]]:
+    """Use fixed, globally routable IPs from the published inventory, not DNS lookups."""
+    wanted = {"4", "6"} if family_mode == "both" else ({"4"} if family_mode == "ipv4" else {"6"})
+    found = {}
+    reader = csv.DictReader(io.StringIO(raw), delimiter="\t")
+    if not {"type", "family", "province", "isp", "ip", "port"}.issubset(reader.fieldnames or []):
+        raise ValueError("节点清单格式无效")
+    for row in reader:
+        region, carrier, family = row["province"], row["isp"], row["family"]
+        if row["type"] != "cdn" or region not in regions or carrier not in CARRIERS or family not in wanted:
+            continue
+        try:
+            ip = ipaddress.ip_address(row["ip"])
+            port = int(row["port"])
+        except (ValueError, TypeError):
+            continue
+        if not ip.is_global or ip.version != int(family) or port not in (80, 443):
+            continue
+        key = (region, carrier, family)
+        found.setdefault(key, (region, carrier, "IPv" + family, str(ip), port))
+    return [found[(region, carrier, family)]
+            for region in regions for carrier in CARRIERS for family in ("4", "6")
+            if (region, carrier, family) in found]
+
+
+def load_domestic_nodes(regions: Sequence[str], family_mode: str):
+    # Same public inventory and curl transport as TcpQuality. No credentials,
+    # no retry storm, and no fallback to unrelated overseas destinations.
+    res = subprocess.run(
+        ["curl", "-fsSL", "--proto", "=https", "--max-time", "20",
+         "--max-filesize", "524288", DOMESTIC_NODE_URL],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=25, check=True,
+    )
+    return parse_domestic_nodes(res.stdout.decode("utf-8"), regions, family_mode)
 
 
 class TCPInfo(NamedTuple):
@@ -432,7 +498,7 @@ def decide_probe_upload(no_upload: bool, yes: bool, prompt_fn=read_terminal) -> 
     if yes:
         return True
     try:
-        answer = prompt_fn("\n测试完成后上传脱敏 HTTP Keep-Alive 报告？[Y/n] ").strip().lower()
+        answer = prompt_fn("\n测试完成后上传脱敏报告？[Y/n] ").strip().lower()
         return answer in ("", "y", "yes")
     except (EOFError, OSError):
         return False
@@ -459,19 +525,99 @@ def upload_public_report(report: Dict[str, Any], upload_url: str = PUBLIC_REPORT
         return None
 
 
-def print_nodeseek_markdown(report_url: str, families: Sequence[str]) -> None:
+def print_nodeseek_markdown(report_url: str, families: Sequence[str], measurement: str = "HTTP Keep-Alive") -> None:
     tabs = []
     for fam in families:
-        tabs.append("::: tab-item {0}\n![PingFlow TCP HTTP Keep-Alive {0} 测评]({1}/{2}.svg)\n:::".format(
-            fam, report_url, fam.lower()
+        tabs.append("::: tab-item {0}\n![PingFlow TCP {3} {0} 测评]({1}/{2}.svg)\n:::".format(
+            fam, report_url, fam.lower(), measurement
         ))
     print("\n--- NodeSeek 论坛分享代码（直接复制发帖）---")
     print(":::: tabs\n{}\n::::\n\n报告链接：{}".format("\n\n".join(tabs), report_url))
     print("--------------------------------------------")
 
 
+def probe_domestic_target(node, count: int, timeout: float, clock: float) -> Dict[str, Any]:
+    region, carrier, family, ip, port = node
+    samples, rtts = [], []
+    for index in range(count):
+        started = time.perf_counter()
+        rtt = None
+        outcome = "error"
+        try:
+            with socket.socket(socket.AF_INET6 if family == "IPv6" else socket.AF_INET,
+                               socket.SOCK_STREAM) as conn:
+                conn.settimeout(timeout)
+                conn.connect((ip, port))
+                rtt = round((time.perf_counter() - started) * 1000, 3)
+                rtts.append(rtt)
+                outcome = "success"
+        except socket.timeout:
+            outcome = "timeout"
+        except OSError:
+            pass
+        ended = time.perf_counter()
+        samples.append({"rtt_ms": rtt, "connection": index + 1,
+                        "started_s": round(started - clock, 4),
+                        "ended_s": round(ended - clock, 4),
+                        "outcome": outcome})
+        if index + 1 < count:
+            time.sleep(0.75)
+    median = percentile(rtts, 0.5)
+    return {"measurement_type": "tcp_connect",
+            "region": region, "carrier": carrier,
+            "target": "{} {} · {}".format(region, carrier, mask_ip(ip)),
+            "family": family, "completed": len(rtts), "attempted": count,
+            "median": median, "connect": median, "p95": percentile(rtts, 0.95),
+            "p99": percentile(rtts, 0.99), "duration": round(time.perf_counter() - clock, 4),
+            "samples": samples, "tcp": None, "decimated": False}
+
+
+def run_domestic_probe(args: argparse.Namespace) -> int:
+    try:
+        regions = selected_regions(args.regions)
+        if not 1 <= args.count <= 30 or not 0 < args.timeout <= 15:
+            raise ValueError("--count 需为 1–30，--timeout 需为 0–15 秒")
+        nodes = load_domestic_nodes(regions, args.family_mode)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print("获取国内节点失败：{}".format(exc), file=sys.stderr)
+        return 1
+    if not nodes:
+        print("所选地区或地址族没有可用节点。", file=sys.stderr)
+        return 1
+    should_upload = decide_probe_upload(args.no_upload, args.yes)
+    print("PingFlow TCP · 国内三网 TCP 建连探测（{} 地区，{} 节点，每节点 {} 次）".format(
+        len(regions), len(nodes), args.count))
+    print("节点来源：TcpQuality getNodes；仅测建连 RTT 与成功率，不测长连接重传或带宽。")
+    clock = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=DOMESTIC_CONNECT_WORKERS) as pool:
+        series = list(pool.map(lambda node: probe_domestic_target(node, args.count, args.timeout, clock), nodes))
+    for item in series:
+        print("  {} {} {} | P50 {} ms | P95 {} ms | P99 {} ms | 成功 {}/{}".format(
+            item["region"], item["carrier"], item["family"],
+            item["median"] if item["median"] is not None else "—",
+            item["p95"] if item["p95"] is not None else "—",
+            item["p99"] if item["p99"] is not None else "—",
+            item["completed"], item["attempted"]))
+    report = {"measurement_type": "tcp_connect", "series": series,
+              "bandwidth": [], "failures": []}
+    # Keep a masked local result even if upload is disabled or fails.
+    output = Path("pingflow-domestic-{}.json".format(time.time_ns()))
+    with output.open("x", encoding="utf-8") as handle:
+        json.dump(report, handle, ensure_ascii=False, indent=2)
+    print("本地脱敏数据：{}".format(output))
+    if should_upload:
+        url = upload_public_report(report, args.upload_url or PUBLIC_REPORT_URL)
+        if url:
+            print("在线报告链接（国内三网 TCP 建连探测）：{}".format(url))
+            families = [f for f in ("IPv4", "IPv6") if any(i["family"] == f for i in series)]
+            print_nodeseek_markdown(url, families, "国内三网 TCP 建连")
+    return 0 if any(item["completed"] for item in series) else 1
+
+
 def run_probe_mode(args: argparse.Namespace) -> int:
-    targets = DEFAULT_PUBLIC_TARGETS
+    if not args.targets:
+        return run_domestic_probe(args)
+    targets = []
     if args.targets:
         targets = []
         for entry in args.targets.split(","):
@@ -881,7 +1027,7 @@ def run_ssh_mode(raw: Sequence[str]) -> int:
 
 def run_interactive_menu() -> int:
     print("PingFlow TCP · 快速模式")
-    print("  1) 单机测公共节点（HTTP Keep-Alive，无需第二台机器，自动生成在线分享报告）")
+    print("  1) 单机测国内三网（多地区 TCP 建连，无需第二台机器）")
     print("  2) 启动服务端等待本机连接（自动打印本机命令，无连接空闲自动退出）")
     print("  3) 连接目标 VPS 测试（输入 IP/域名，或 user@host 走 SSH 全自动）")
     try:
@@ -918,11 +1064,13 @@ def run_interactive_menu() -> int:
 def build_probe_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pingflow-quick --probe",
-        description="Single-host HTTP/TLS Keep-Alive probe against public targets.",
+        description="Single-host China Telecom/Unicom/Mobile TCP connect probe; --targets selects custom HTTP Keep-Alive.",
     )
     parser.add_argument("--probe", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--targets", help="comma-separated public targets (e.g. 1.1.1.1,github.com)")
-    parser.add_argument("-t", "--time", type=float, default=DEFAULT_PROBE_DURATION, help="seconds per target")
+    parser.add_argument("--targets", help="custom HTTP/TLS Keep-Alive targets (overrides domestic mode)")
+    parser.add_argument("--regions", help="comma-separated Chinese provinces or codes, or all (default: 7 representative regions)")
+    parser.add_argument("--count", type=int, default=DOMESTIC_CONNECT_COUNT, help="TCP connect attempts per domestic node (default: 5)")
+    parser.add_argument("-t", "--time", type=float, default=DEFAULT_PROBE_DURATION, help="seconds per custom HTTP Keep-Alive target")
     parser.add_argument("--timeout", type=float, default=3.0, help="socket timeout in seconds")
     parser.add_argument("-4", dest="family_mode", action="store_const", const="ipv4", help="force IPv4")
     parser.add_argument("-6", dest="family_mode", action="store_const", const="ipv6", help="force IPv6")

@@ -155,6 +155,46 @@ class QuickModeTests(unittest.TestCase):
         self.mod = runpy.run_path(QUICK, run_name="pingflow_quick_test")
         self.main_mod = runpy.run_path(PINGFLOW, run_name="pingflow_main_test")
 
+    def test_domestic_node_inventory_filters_and_keeps_fixed_addresses(self):
+        raw = ("type\tfamily\tprovince\tisp\thost\tip\tport\n"
+               "cdn\t4\t北京\t联通\talias.example\t110.249.198.59\t80\n"
+               "cdn\t4\t北京\t移动\talias.example\t127.0.0.1\t80\n"
+               "cdn\t6\t北京\t联通\talias.example\t2408:871a:4800:40f::b00:99\t80\n"
+               "cdn\t4\t上海\t电信\talias.example\t219.148.62.1\t80\n"
+               "cdn\t4\t北京\t联通\talias.example\t1.1.1.1\t80\n")
+        parse = self.mod["parse_domestic_nodes"]
+        self.assertEqual(parse(raw, ["北京"], "both"), [
+            ("北京", "联通", "IPv4", "110.249.198.59", 80),
+            ("北京", "联通", "IPv6", "2408:871a:4800:40f::b00:99", 80),
+        ])
+        self.assertEqual(len(parse(raw, ["北京"], "ipv4")), 1)
+        self.assertEqual(self.mod["selected_regions"]("bj,上海,bj"), ("北京", "上海"))
+        self.assertEqual(len(self.mod["selected_regions"]("all")), 31)
+        with self.assertRaises(ValueError):
+            self.mod["selected_regions"]("invalid")
+
+    def test_domestic_probe_measures_connect_without_http(self):
+        import socket
+        import time
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(4)
+            port = listener.getsockname()[1]
+            report = self.mod["probe_domestic_target"](
+                ("北京", "电信", "IPv4", "127.0.0.1", port), 2, 1, time.perf_counter())
+        self.assertEqual(report["measurement_type"], "tcp_connect")
+        self.assertEqual(report["completed"], 2)
+        self.assertEqual(report["attempted"], 2)
+        self.assertIsNone(report["tcp"])
+        self.assertNotIn("127.0.0.1", str(report))
+        self.assertIsNotNone(report["median"])
+        with socket.socket() as closed:
+            closed.bind(("127.0.0.1", 0))
+            failure = self.mod["probe_domestic_target"](
+                ("北京", "移动", "IPv4", "127.0.0.1", closed.getsockname()[1]), 1, 1, time.perf_counter())
+        self.assertEqual(failure["completed"], 0)
+        self.assertIsNone(failure["median"])
+
     def test_ip_masking_and_ssh_helpers(self):
         self.assertEqual(self.mod["mask_ip"]("203.0.113.42"), "203.0.*.*")
         self.assertEqual(self.mod["mask_ip"]("2001:db8::10"), "2001:db8:*:*:*:*:*:*")
