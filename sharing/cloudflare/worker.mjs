@@ -17,6 +17,11 @@ const imageHeaders = {
   "Content-Type": "image/svg+xml; charset=utf-8",
   "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'none'",
 };
+const launcherHeaders = {
+  "Content-Type": "text/x-shellscript; charset=utf-8",
+  "Cache-Control": "public, max-age=300",
+  "X-Content-Type-Options": "nosniff",
+};
 const chartElement = "svg|title|rect|text|line|path|circle";
 const chartAttribute = "d|fill|stroke|stroke-width|stroke-linecap|viewBox|width|height|xmlns|x|y|x1|y1|x2|y2|cx|cy|r|font-family|font-size|font-weight|text-anchor";
 const chartTag = new RegExp(`<(?:/(?:${chartElement})|(?:${chartElement})(?: (?:${chartAttribute})="[^"<]*")* ?/?)>`, "g");
@@ -26,6 +31,24 @@ const hostedReport = new HTMLRewriter().on("#nodeseek-share", {
   },
 });
 const legacyV2Language = 'const language = prefs.get("lang") || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");';
+
+function launcherScript(origin) {
+  return `#!/bin/sh
+set -eu
+export PINGFLOW_LAUNCHER_URL="${origin}"
+TMP_ENTRY="$(mktemp)"
+trap 'rm -f "$TMP_ENTRY"' EXIT HUP INT TERM
+if command -v curl >/dev/null 2>&1; then
+  curl -fsSL "https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i" -o "$TMP_ENTRY"
+elif command -v wget >/dev/null 2>&1; then
+  wget -qO "$TMP_ENTRY" "https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i"
+else
+  echo "pingflow launcher: curl or wget is required" >&2
+  exit 1
+fi
+sh "$TMP_ENTRY" "$@"
+`;
+}
 
 async function authorized(request, token) {
   const encoder = new TextEncoder();
@@ -104,6 +127,12 @@ async function readPublicReport(request, bucket, [, id, family]) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/" || url.pathname === "/i") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return error(405, "Use GET or HEAD", { Allow: "GET, HEAD" });
+      }
+      return new Response(request.method === "HEAD" ? null : launcherScript(url.origin), { headers: launcherHeaders });
+    }
     if (url.pathname === "/public-reports") return publishMeasurements(request, env, url);
     const publicMatch = publicPath.exec(url.pathname);
     if (publicMatch) return readPublicReport(request, env.REPORTS, publicMatch);

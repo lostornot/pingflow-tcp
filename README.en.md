@@ -4,7 +4,7 @@
 
 PingFlow TCP is a lightweight end-to-end network diagnostic tool for the real connection between your device and your VPS.
 
-[简体中文](README.md) · [Usage guide and mirrors](docs/USAGE.en.md) · [Releases](https://github.com/lostornot/pingflow-tcp/releases)
+[简体中文](README.md) · [Usage guide](docs/USAGE.en.md) · [Releases](https://github.com/lostornot/pingflow-tcp/releases)
 
 ## Why PingFlow TCP?
 
@@ -16,17 +16,19 @@ Complementary to ping, TCPing, NodeQuality, TcpQuality and iperf3: combine conne
 
 ## Quick start
 
-Use Bash or Zsh on Linux or macOS with Python 3.8+ and curl. The commands below use the pinned jsDelivr launcher.
+Use Bash or Zsh on Linux or macOS with Python 3.8+ and curl. The GitHub Raw launcher downloads both programs from the same release revision and verifies their SHA-256 checksums.
 
 ```bash
 # VPS
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -s
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -s
 
 # Client
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -c VPS_HOST
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -c VPS_HOST
 ```
 
 Replace `VPS_HOST` with the address or hostname of your VPS. A hostname uses the first resolved address in each available family. Allow only trusted test clients on TCP 39001 and press Ctrl+C to stop the server when finished.
+
+Omit arguments to open the quick menu for a single-host HTTP Keep-Alive probe or to start a temporary remote server over SSH. [Quick mode usage](docs/USAGE.en.md#quick-mode)
 
 At the pre-test `[Y/n]` prompt, press Enter or `y` to publish one masked report after testing. Choose `n` for a local run. Online sharing requires no account and offers a NodeSeek-ready share block.
 

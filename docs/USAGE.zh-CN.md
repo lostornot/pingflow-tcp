@@ -2,27 +2,28 @@
 
 [中文首页](../README.md) · [English guide](USAGE.en.md)
 
-## 备用启动入口
+## fish 和 POSIX sh
 
-若无法访问 jsDelivr，可在 Bash 或 Zsh 中使用 GitHub Raw 入口。
-
-```bash
-# VPS
-bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -s
-
-# 客户端
-bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -c VPS_IP
-```
-
-使用 fish 或 POSIX sh 时，把 jsDelivr 入口脚本传给 sh。
+把 GitHub Raw 入口脚本传给 sh。
 
 ```sh
 # VPS
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i | sh -s -- -s
+curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i | sh -s -- -s
 
 # 客户端
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i | sh -s -- -c VPS_IP
+curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i | sh -s -- -c VPS_HOST
 ```
+
+## 快速模式
+
+省略参数可打开菜单，也可以直接指定模式。
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) --probe
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) --ssh USER@VPS_HOST
+```
+
+`--probe` 从当前设备对公共 HTTP/TLS 节点测建连和 Keep-Alive RTT。报告只包含客户端侧可观测的 TCP 统计。`--ssh` 需要可用的 SSH 登录，并要求本机能直连 VPS 的 PingFlow 测试端口。临时放行 TCP 39001 给测试客户端，使用 `--full` 时还需放行配置的 iperf3 TCP 和 UDP 端口。测试结束后清理临时防火墙规则。
 
 ## 测的是什么
 
