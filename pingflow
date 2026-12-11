@@ -31,7 +31,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from xml.etree import ElementTree
 
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 DEFAULT_PORT = 39001
 DEFAULT_PAYLOADS = (32, 1300)
 DEFAULT_DURATION = 20.0
@@ -289,7 +289,6 @@ def resolve_targets(
     requested_family = {
         "ipv4": socket.AF_INET,
         "ipv6": socket.AF_INET6,
-        "auto": socket.AF_UNSPEC,
         "both": socket.AF_UNSPEC,
     }[family_mode]
     try:
@@ -304,24 +303,15 @@ def resolve_targets(
     for family, socktype, proto, _canonname, sockaddr in infos:
         if family not in (socket.AF_INET, socket.AF_INET6):
             continue
-        key = (family, sockaddr)
-        if key in seen:
+        if family in seen:
             continue
-        seen.add(key)
+        seen.add(family)
         targets.append((family, sockaddr))
 
     if not targets:
         raise PingFlowError("no usable IPv4 or IPv6 address found for {}".format(host))
 
-    if family_mode != "both":
-        return [targets[0]]
-
-    selected: List[Tuple[int, Tuple[Any, ...]]] = []
-    for wanted in (socket.AF_INET, socket.AF_INET6):
-        match = next((item for item in targets if item[0] == wanted), None)
-        if match is not None:
-            selected.append(match)
-    return selected
+    return sorted(targets, key=lambda target: target[0] != socket.AF_INET)
 
 
 def connect_socket(
@@ -963,9 +953,9 @@ def run_server(args: argparse.Namespace, iperf: Optional[subprocess.Popen] = Non
     servers: List[ThreadingPingFlowServer] = []
     listen_errors: List[OSError] = []
     requested: List[Tuple[type, str, str]] = []
-    if args.family_mode in ("auto", "both", "ipv4"):
+    if args.family_mode in ("both", "ipv4"):
         requested.append((IPv4PingFlowServer, args.bind4, "IPv4"))
-    if args.family_mode in ("auto", "both", "ipv6"):
+    if args.family_mode in ("both", "ipv6"):
         requested.append((IPv6PingFlowServer, args.bind6, "IPv6"))
 
     threads: List[threading.Thread] = []
@@ -1441,7 +1431,7 @@ def run_client(args: argparse.Namespace) -> int:
         stage["status"] == "ok" for target in bandwidth for stage in target["stages"]
     )
     if args.upload_url and not args.json and has_measurements:
-        offer_upload(args.upload_url, document)
+        offer_upload(args.upload_url, document, args.upload_token)
     if args.json:
         if args.collect_samples and not args.raw:
             document.pop("raw_schema")
@@ -1886,6 +1876,23 @@ def upload_origin(url: str) -> Tuple[str, str, int]:
     raise ValueError("use HTTPS, or HTTP on loopback for local development")
 
 
+def saved_share_config() -> Tuple[Optional[str], Optional[str]]:
+    home = Path(os.environ["XDG_CONFIG_HOME"]) if os.environ.get("XDG_CONFIG_HOME") else Path.home() / ".config"
+    path = home / "pingflow" / "share.json"
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        url, token = settings["url"], settings["token"]
+        if not isinstance(url, str) or not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token):
+            raise ValueError("expected a URL and an upload token")
+        upload_origin(url)
+    except FileNotFoundError:
+        return None, None
+    except (OSError, TypeError, ValueError, KeyError):
+        print("warning: could not load PingFlow share.json", file=sys.stderr)
+        return None, None
+    return url, token
+
+
 def confirm_upload(url: str) -> bool:
     prompt = "\nShare to {} with target IP addresses masked.\nUpload shareable report? [y/N] ".format(urlsplit(url).netloc)
     try:
@@ -1921,12 +1928,12 @@ def upload_report(url: str, body: bytes, token: Optional[str]) -> str:
         raise PingFlowError("the report host did not return a valid link") from exc
 
 
-def offer_upload(url: str, document: Dict[str, Any]) -> None:
+def offer_upload(url: str, document: Dict[str, Any], token: Optional[str]) -> None:
     if not confirm_upload(url):
         return
     try:
         body = render_html(build_report_data([document], compact=True), share=True).encode("utf-8")
-        link = upload_report(url, body, os.environ.get("PINGFLOW_UPLOAD_TOKEN"))
+        link = upload_report(url, body, token)
     except PingFlowError as exc:
         print("Share unavailable: {}".format(exc), file=sys.stderr)
     else:
@@ -2370,9 +2377,9 @@ def build_parser() -> argparse.ArgumentParser:
         dest="family_mode",
         action="store_const",
         const="both",
-        help="test/listen on both IPv4 and IPv6",
+        help="test/listen on both IPv4 and IPv6 (the default)",
     )
-    parser.set_defaults(family_mode="auto")
+    parser.set_defaults(family_mode="both")
 
     parser.add_argument(
         "-p", "--port", type=int, default=DEFAULT_PORT, help="server port"
@@ -2586,18 +2593,21 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         args.tcp_info = args.tcp_info is not False
         args.chart = args.chart if args.chart is not None else not (args.json or args.verbose)
         args.auto_report = not args.no_report and (not args.json or args.output_dir is not None)
+        args.upload_token = None
         if args.no_upload or args.json:
             args.upload_url = None
         else:
             args.upload_url = args.upload_url or os.environ.get("PINGFLOW_UPLOAD_URL")
+            if args.upload_url:
+                args.upload_token = os.environ.get("PINGFLOW_UPLOAD_TOKEN")
+            else:
+                args.upload_url, args.upload_token = saved_share_config()
         if args.upload_url:
             try:
                 upload_origin(args.upload_url)
             except ValueError as exc:
                 parser.error("invalid upload URL: {}".format(exc))
         args.collect_samples = bool(args.raw or output_paths or args.auto_report or args.upload_url)
-    if args.server and args.family_mode == "auto":
-        args.family_mode = "both"
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

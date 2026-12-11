@@ -172,7 +172,10 @@ class PingFlowIntegrationTests(unittest.TestCase):
         except OSError:
             self.skipTest("IPv6 loopback is unavailable")
         with ServerProcess("--both", "localhost", port):
+            self.run_client("localhost", port, expected_results=4)
             self.run_client("localhost", port, "--both", expected_results=4)
+            self.run_client("localhost", port, "-4")
+            self.run_client("localhost", port, "-6")
 
     def test_invalid_payload_length(self):
         completed = subprocess.run(
@@ -318,7 +321,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.5.0")
+        self.assertEqual(completed.stdout.strip(), "PingFlow 0.5.1")
 
     def test_default_client_enables_both_payloads_and_reports(self):
         module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
@@ -541,6 +544,29 @@ class PingFlowIntegrationTests(unittest.TestCase):
                 process.communicate(timeout=3)
 
 
+class SharingTests(unittest.TestCase):
+    def test_saved_upload_token_stays_with_saved_endpoint(self):
+        module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
+        parser = module["build_parser"]()
+        base = ["-c", "localhost"]
+        saved_url = "https://example.test/reports"
+        with tempfile.TemporaryDirectory() as directory:
+            config_dir = os.path.join(directory, "pingflow")
+            os.mkdir(config_dir)
+            with open(os.path.join(config_dir, "share.json"), "w", encoding="utf-8") as file:
+                json.dump({"url": saved_url, "token": "example-token_123"}, file)
+            with patch.dict(os.environ, {"XDG_CONFIG_HOME": directory}, clear=True):
+                for options, expected in (
+                    ([], (saved_url, "example-token_123")),
+                    (["--upload-url", "https://other.test/reports"], ("https://other.test/reports", None)),
+                    (["--no-upload"], (None, None)),
+                    (["-J"], (None, None)),
+                ):
+                    args = parser.parse_args(base + options)
+                    module["validate_args"](parser, args)
+                    self.assertEqual((args.upload_url, args.upload_token), expected)
+
+
 class TCPInfoTests(unittest.TestCase):
     def test_linux_and_darwin_units_and_missing_counter(self):
         module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
@@ -669,7 +695,7 @@ class InstallerTests(unittest.TestCase):
                 timeout=10,
             )
             self.assertEqual(from_stdin.returncode, 0, from_stdin.stderr)
-            self.assertEqual(from_stdin.stdout.strip(), "PingFlow 0.5.0")
+            self.assertEqual(from_stdin.stdout.strip(), "PingFlow 0.5.1")
 
             bash = shutil.which("bash")
             if bash:
@@ -685,7 +711,7 @@ class InstallerTests(unittest.TestCase):
                     timeout=10,
                 )
                 self.assertEqual(from_bash.returncode, 0, from_bash.stderr)
-                self.assertEqual(from_bash.stdout.strip(), "PingFlow 0.5.0")
+                self.assertEqual(from_bash.stdout.strip(), "PingFlow 0.5.1")
 
     @unittest.skipUnless(shutil.which("curl"), "curl is unavailable")
     def test_run_mode_from_stdin(self):
@@ -714,7 +740,7 @@ class InstallerTests(unittest.TestCase):
             )
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.5.0")
+        self.assertEqual(completed.stdout.strip(), "PingFlow 0.5.1")
 
 
 if __name__ == "__main__":

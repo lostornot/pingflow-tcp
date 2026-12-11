@@ -56,14 +56,27 @@ curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- 
 | 要测什么 | VPS 参数 | 客户端参数 |
 | --- | --- | --- |
 | 长连接质量 | `-s` | `-c VPS_IP` |
-| IPv4 和 IPv6 合成一份报告 | `-s` | `-c VPS_HOST --both` |
+| IPv4 和 IPv6 合成一份报告 | `-s` | `-c VPS_HOST` |
 | 多台 VPS 对比 | 每台运行 `-s` | `-c IP1,IP2,IP3` |
 | 长连接质量、带宽和负载 RTT | `-s --full` | `-c VPS_IP --full` |
 | 带宽和负载 RTT | `-s --full` | `-c VPS_IP --speed` |
 
-把表中参数接在启动命令后。双栈域名可将 `--both` 和 `--full` 一起用，也可用 `-c IPV4,IPV6` 一次传入两个地址。IPv6 地址不用加方括号。带宽模式需要两端都装 iperf3。
+域名默认测试解析到的首个 IPv4 和首个 IPv6。只有一种地址时就测该地址。也可以用 `-c IPV4,IPV6` 一次传入两个地址。IPv6 地址不用加方括号。带宽模式需要两端都装 iperf3。
 
-每个地址默认约 40 秒。测试结束后，结果保存到 `pingflow-reports/`。可以打开[双栈在线报告示例](https://pingflow-reports.applehelpinca-asr.workers.dev/reports/33051528-ba90-4198-aa00-0f92a7f0e6c5)查看图表和「复制为 NodeSeek 格式」按钮。配置分享服务并在终端确认后才会上传。
+每个地址默认约 40 秒。所有结果保存到 `pingflow-reports/` 下的同一份报告。配置分享服务后，测试结束时输入 **y**，即可获得一条包含所有结果的脱敏分享链接。
+
+## 示例报告
+
+[**打开双栈在线示例报告**](https://pingflow-reports.applehelpinca-asr.workers.dev/reports/ac6fd4a7-1e5a-4b38-88b1-2d71f87aea6b)。这是用 `pingflow -c localhost` 实测生成的回环报告，包含 IPv4 和 IPv6，并可直接试用 **「复制为 NodeSeek 格式」**。
+
+<details>
+<summary>预览 IPv4 和 IPv6 图表</summary>
+
+![IPv4 回环测试图](https://pingflow-reports.applehelpinca-asr.workers.dev/reports/ac6fd4a7-1e5a-4b38-88b1-2d71f87aea6b/ipv4.svg)
+
+![IPv6 回环测试图](https://pingflow-reports.applehelpinca-asr.workers.dev/reports/ac6fd4a7-1e5a-4b38-88b1-2d71f87aea6b/ipv6.svg)
+
+</details>
 
 ## 测的是什么
 
@@ -180,13 +193,12 @@ pingflow -c 203.0.113.10 -n 100
 `-v` 会显示每一条原始 request-response RTT。若需要主动降低采样频率，
 可用 `-i/--interval` 在每次完成后增加等待时间；默认值为 `0`。
 
-传入域名时，默认使用系统解析器返回的首选地址。只有需要强制地址族或
-同时比较两种地址族时才使用 `-4`、`-6` 或 `--both`：
+传入域名时，默认测解析到的 IPv4 和 IPv6。只测单栈时加 `-4` 或 `-6`。旧命令里的 `--both` 仍可用。
 
 ```bash
 pingflow -c example.com -4
 pingflow -c example.com -6
-pingflow -c example.com --both --sizes 32,1300
+pingflow -c example.com
 ```
 
 复现较长测试：
@@ -269,9 +281,9 @@ UDP 每个方向默认按对应方向 TCP 八流接收吞吐的 80% 发包。八
 
 HTML 和 SVG 在客户端遮住目标地址的后半部分，例如 `203.0.*.*` 和 `2001:db8:*:*:*:*:*:*`。手动标签使用文字、数字、空格、下划线和连字符时，可显示在掩码地址旁。原始 JSON 和 CSV 仍保留完整目标地址。
 
-设置分享服务的 `PINGFLOW_UPLOAD_TOKEN`，并配置 `PINGFLOW_UPLOAD_URL` 或传入 `--upload-url URL` 后，交互式客户端会在测试结束时询问是否上传，直接回车选择 No。确认后上传脱敏的单文件 HTML。任何取得分享链接的人都可查看。`--no-upload` 可关闭询问。[Cloudflare Workers＋R2 后端配置](sharing/cloudflare/README.md)
+将分享服务的地址和令牌一次保存到 `~/.config/pingflow/share.json` 后，每次运行都会自动加载。设置了 `$XDG_CONFIG_HOME` 时，使用其下的 `pingflow/share.json`。也可用 `PINGFLOW_UPLOAD_URL` 或 `--upload-url URL` 配合 `PINGFLOW_UPLOAD_TOKEN` 指定服务。交互式客户端会在测试结束时询问是否上传，直接回车选择 No。确认后上传脱敏的单文件 HTML。任何取得分享链接的人都可查看。`--no-upload` 可关闭询问。[Cloudflare Workers＋R2 后端配置](sharing/cloudflare/README.md)
 
-打开在线报告，点击 **复制为 NodeSeek 格式**，把 Markdown 粘贴进 NodeSeek 发帖编辑器。每个已测的 IP 协议栈占一个图片标签页，正文末尾附完整报告链接。用双栈域名加 `--both`，或在同一个 `-c` 中列出 IPv4 和 IPv6 地址，就能生成一份双栈报告。
+打开在线报告，点击 **复制为 NodeSeek 格式**，把 Markdown 粘贴进 NodeSeek 发帖编辑器。每个已测的 IP 协议栈占一个图片标签页，正文末尾附完整报告链接。双栈域名默认生成包含两种地址族的同一份报告。
 
 ## 如何解读
 

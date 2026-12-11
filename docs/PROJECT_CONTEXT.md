@@ -35,9 +35,9 @@ loss.
 
 - IPv4 and IPv6 literals are detected automatically.
 - Users do not need `-4` or `-6` for literal addresses.
-- With a hostname, the system resolver's preferred result is used by default.
+- With a hostname, use the first address per available family by default.
 - `-4` and `-6` force hostname resolution to one family.
-- `--both` compares available IPv4 and IPv6 results.
+- `--both` remains compatible with existing commands.
 
 ### Server behavior
 
@@ -169,6 +169,14 @@ Version `v0.2.0` includes:
 - The hosted report copies NodeSeek tab Markdown with one linked static SVG
   per measured family and a link to the single interactive report. The
   Worker serves these charts from the same uploaded HTML in private R2.
+
+## Version v0.5.1
+
+- Default hostname tests include IPv4 and IPv6 in one report when both resolve.
+  Single-stack hosts and explicit address literals keep their existing workflow.
+- Read the optional saved report endpoint and its token from the user's
+  PingFlow config directory. The same report can be shared after the existing
+  terminal confirmation without sourcing shell configuration on each run.
 
 ## Possible next steps
 

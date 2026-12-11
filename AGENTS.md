@@ -11,7 +11,7 @@ slow or has a long tail.
 
 - Public repository: `lostornot/pingflow-tcp`
 - Command: `pingflow`
-- Current release: `v0.5.0`
+- Current release: `v0.5.1`
 - Implementation: one executable Python file using only the standard library
 - Supported runtime: Python 3.8 or newer on Linux and macOS
 
@@ -43,7 +43,8 @@ treating the failure as a code defect.
 
 - A literal IPv4 or IPv6 address must work without `-4` or `-6`.
 - Keep `-4` and `-6` only for forcing a family when resolving a hostname.
-- `--both` is for comparing available A and AAAA results.
+- Test the first resolved address from each available family by default.
+  `--both` is a compatibility spelling of that behavior.
 - The default server must use explicit IPv4 and IPv6 listeners on port 39001.
 - Keep IPv6 `IPV6_V6ONLY` enabled so both listeners can coexist reliably.
 - Measure one request at a time on one persistent connection; do not turn the
@@ -62,6 +63,8 @@ treating the failure as a code defect.
 - Mask target IPs before rendering HTML or SVG. Raw JSON and CSV may contain
   full addresses. Upload only a separate masked HTML copy after terminal consent.
   Keep the default No. Generate NodeSeek image tabs from the same masked data.
+- Keep saved upload credentials paired with their saved endpoint. An explicit
+  endpoint uses the token from its environment.
 - Use `-S/--size` as the primary single application-payload option; retain
   `-l/--length` for compatibility and `--sizes` for multiple payload sizes.
 - Preserve Python-standard-library-only operation unless the user explicitly

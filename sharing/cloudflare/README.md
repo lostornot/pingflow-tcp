@@ -21,3 +21,16 @@ Use the same `PINGFLOW_UPLOAD_TOKEN` in the client environment. Set `PINGFLOW_UP
 From this directory, sign in to your account with `npx cf auth login`. The default `REPORTS` binding lets `cf deploy` provision a dedicated bucket. To use an existing private bucket, set its name with `bindings.r2({ name: "your-bucket" })`. Keep direct public access to the bucket disabled.
 
 Put `PINGFLOW_UPLOAD_TOKEN` in a local JSON secrets file and pass that file to `npx cf deploy --secrets-file /path/to/secrets.json`. Configure clients with the resulting HTTPS origin plus `/reports` and the same token. Keep the secrets file outside version control. Use an R2 lifecycle policy on the `reports/` prefix if you want old shares to expire automatically.
+
+## Save sharing settings on a client
+
+Create `~/.config/pingflow/share.json` with permissions `600` and replace both example values. When `XDG_CONFIG_HOME` is set, use the `pingflow/share.json` file under that directory.
+
+```json
+{
+  "url": "https://your-worker.example/reports",
+  "token": "YOUR_UPLOAD_TOKEN"
+}
+```
+
+Run the client normally. One confirmation uploads the combined report for the entire test. Use `--no-upload` to skip the prompt. An explicit endpoint passed on the command line or in the environment uses `PINGFLOW_UPLOAD_TOKEN` from the environment.
