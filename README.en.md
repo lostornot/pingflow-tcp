@@ -20,17 +20,17 @@ Replace `VPS_HOST` with the address or hostname of your VPS. A hostname uses the
 
 At the pre-test `[Y/n]` prompt, press Enter or `y` to publish one masked report after testing. Choose `n` for a local run. Online sharing requires no account and offers a NodeSeek-ready share block.
 
-## Report V2 example
+## Report V3 example
 
 [Open the dual-stack report](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb) · Local loopback `--full` measurements. Select **EN** for English.
 
 ### Latency and retransmissions
 
-[![IPv4 and IPv6 connection quality and RTT over time](docs/assets/report-v2-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb)
+[![IPv4 and IPv6 connection quality and RTT over time](docs/assets/report-v3-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb)
 
 ### Bandwidth tests
 
-[![Bidirectional TCP and UDP bandwidth with load RTT for IPv4 and IPv6](docs/assets/report-v2-bandwidth-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb)
+[![Bidirectional TCP and UDP bandwidth with load RTT for IPv4 and IPv6](docs/assets/report-v3-bandwidth-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb)
 
 ## Common options
 

@@ -1,10 +1,10 @@
 # Share PingFlow reports with Cloudflare Workers and R2
 
-The public `/public-reports` endpoint accepts PingFlow measurement JSON without a bearer token. It validates fields, stores the masked measurements under `public/` in private R2, and renders HTML and family-specific SVG under `/r/<id>`. `PUBLIC_UPLOAD_LIMIT` enables and rate-limits the public endpoint per source within each Cloudflare location.
+The public `/public-reports` endpoint accepts PingFlow measurement JSON without a bearer token. It validates fields, stores the masked measurements under `public/` in private R2, and renders Report V3 HTML and family-specific SVG under `/r/<id>`. `PUBLIC_UPLOAD_LIMIT` enables and rate-limits the public endpoint per source within each Cloudflare location.
 
 The separate `/reports` endpoint still accepts standalone HTML with an upload token. Previously shared URLs keep working. For either endpoint, the interactive client asks before running and uploads only if sharing was selected. Raw files stay on the client.
 
-The hosted report offers **复制为 NodeSeek 格式**. It copies Markdown with one tab per measured IP family, a Chinese SVG in each tab, and the full report link. The charts include available bandwidth and loaded RTT. For authenticated V2 reports, `/reports/<id>/ipv4.svg` and `/reports/<id>/ipv6.svg` render the Chinese chart from stored measurements. Older uploads can still serve the embedded chart when it is available.
+In Report V3, open **NodeSeek 分享** and choose **复制为 NodeSeek 格式**. It copies Markdown with one tab per measured IP family, a Chinese SVG in each tab, and the full report link. The charts include available bandwidth and loaded RTT. For authenticated V2 reports, `/reports/<id>/ipv4.svg` and `/reports/<id>/ipv6.svg` render the Chinese chart from stored measurements. Older uploads can still serve the embedded chart when it is available.
 
 ## Run locally
 

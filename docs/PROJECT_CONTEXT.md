@@ -203,6 +203,15 @@ Version `v0.2.0` includes:
   includes available upload and download throughput, UDP quality, and loaded
   RTT percentiles with the percentage change from idle.
 
+## Hosted Report V3
+
+- Public `/r/` reports use the V3 template in `sharing/cloudflare/report-v3.html`.
+  The Python program generates the standalone HTML used offline and for
+  authenticated uploads.
+- V3 adds IP-family chart filters, log scaling, P99 guides, and directional
+  throughput and loaded RTT cards. The NodeSeek share drawer links to the
+  same family-specific Chinese SVGs and canonical report URL.
+
 ## Possible next steps
 
 - Consider a system service installer only if persistent server operation
