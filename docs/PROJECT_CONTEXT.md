@@ -186,6 +186,13 @@ Version `v0.2.0` includes:
 - Interactive clients choose sharing before testing, with Yes as the default.
   Automation without a terminal stays local. `--no-upload` skips the prompt.
 
+## Version v0.6.1
+
+- The report template has a responsive, bilingual dashboard and light/dark
+  themes. The theme toggle preserves the chart view and selected series.
+- Hosted links fall back to selectable text if clipboard access is blocked.
+  The project link opens in the current tab under the existing report sandbox.
+
 ## Possible next steps
 
 - Consider a system service installer only if persistent server operation
