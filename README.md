@@ -1,8 +1,18 @@
 # PingFlow TCP
 
-测你自己的设备到 VPS 的 TCP 建连和长连接交互延迟。一份报告汇总 IPv4、IPv6、P95/P99、重传和可选带宽。
+**测你的真实体验，而不只是线路指标。**
+
+PingFlow TCP 是一款轻量级端到端网络质量测评工具，面向自己的设备与 VPS 之间的真实连接。
 
 [English](README.en.md) · [使用手册与备用入口](docs/USAGE.zh-CN.md) · [版本下载](https://github.com/lostornot/pingflow-tcp/releases)
+
+## 为什么需要 PingFlow TCP？
+
+- **测速节点很快，不代表你用起来很快。** 直接测试自己的设备、运营商和 VPS 之间的实际路径，避免用其他地区的测速结果代替自己的体验。
+- **Ping 很低，不代表长连接不卡。** 对比 TCP 建连与持续请求—响应延迟，默认测 32 B 和 1300 B 两种应用负载，通过 P95/P99、延迟曲线、双端重传和重连记录发现偶发卡顿。
+- **带宽跑得满，不代表交互体验好。** 可选测 TCP 单流、8 流和 UDP 的双向吞吐量，观察重传、UDP 丢包与抖动，并对比空载和负载下的延迟（Bufferbloat）。
+
+与 Ping、TCPing、NodeQuality、TcpQuality 和 iperf3 互补：从**自己的实际连接**出发，把连接质量、带宽与可分享的可视化报告放在一起。基础测试仅需 Python 标准库，无需安装。
 
 ## 一键运行
 
