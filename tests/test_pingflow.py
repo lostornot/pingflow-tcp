@@ -644,7 +644,7 @@ class BandwidthTests(unittest.TestCase):
 
 class InstallerTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("curl"), "curl is unavailable")
-    def test_cdn_runner_from_stdin(self):
+    def test_cdn_runner_from_stdin_and_process_substitution(self):
         with tempfile.TemporaryDirectory() as release_dir:
             released_program = os.path.join(release_dir, "pingflow")
             shutil.copyfile(PINGFLOW, released_program)
@@ -659,7 +659,7 @@ class InstallerTests(unittest.TestCase):
 
             environment = os.environ.copy()
             environment["PINGFLOW_CDN_BASE"] = "file://{}".format(release_dir)
-            completed = subprocess.run(
+            from_stdin = subprocess.run(
                 ["sh", "-s", "--", "--version"],
                 input=runner,
                 check=False,
@@ -668,9 +668,24 @@ class InstallerTests(unittest.TestCase):
                 env=environment,
                 timeout=10,
             )
+            self.assertEqual(from_stdin.returncode, 0, from_stdin.stderr)
+            self.assertEqual(from_stdin.stdout.strip(), "PingFlow 0.5.0")
 
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.5.0")
+            bash = shutil.which("bash")
+            if bash:
+                entry = os.path.join(release_dir, "i")
+                with open(entry, "w", encoding="utf-8") as file:
+                    file.write(runner)
+                from_bash = subprocess.run(
+                    [bash, "-c", 'bash <(curl -fsSL "$1") --version', "pingflow-test", "file://" + entry],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env=environment,
+                    timeout=10,
+                )
+                self.assertEqual(from_bash.returncode, 0, from_bash.stderr)
+                self.assertEqual(from_bash.stdout.strip(), "PingFlow 0.5.0")
 
     @unittest.skipUnless(shutil.which("curl"), "curl is unavailable")
     def test_run_mode_from_stdin(self):

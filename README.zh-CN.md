@@ -1,129 +1,80 @@
-<h1 align="center">PingFlow TCP</h1>
+# PingFlow TCP
 
-<h3 align="center">测你的真实体验，而不只是线路指标。</h3>
-<h3 align="center">Measure your experience, not just the network.</h3>
+实测自己的设备到 VPS 的 TCP 建连与长连接交互延迟，在一份报告中查看长尾、重传和可选的带宽结果。
 
-<p align="center">
-  测速节点再快，也不代表你的连接快；大小包探测正常，也不代表后续交互稳定。
-</p>
+[English](README.md) · [简体中文](README.zh-CN.md) · [Releases](https://github.com/lostornot/pingflow-tcp/releases)
 
-<p align="center">
-  Fast benchmark nodes do not guarantee a fast connection to you.<br>
-  Healthy small and large probes do not guarantee a responsive TCP flow.
-</p>
+![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-3776AB)
+![Linux and macOS](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-536174)
+[![CI](https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml/badge.svg)](https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml)
 
-<p align="center">
-  PingFlow TCP 是一款轻量级、零第三方 Python 依赖的网络诊断工具。<br>
-  在自己的设备与 VPS 之间持续进行 TCP 请求—响应测试，对比建连和连接内交互延迟，帮助发现早期及间歇性卡顿。
-</p>
+## 快速开始
 
-<p align="center">
-  PingFlow TCP is a lightweight, dependency-free Python diagnostic tool.<br>
-  Run a continuous TCP request-response test between your own device and VPS, compare handshake and established-flow latency, and uncover early or intermittent stalls.
-</p>
+在 Linux 或 macOS 上使用 Bash 或 Zsh，需要 Python 3.8+ 和 curl。[启动脚本](i) 会下载固定版本，校验 SHA-256 后直接运行，无需安装或使用 sudo。
 
-<p align="center">
-  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/lostornot/pingflow-tcp/releases">Releases</a>
-</p>
+**1. 在 VPS 启动服务端**
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB" alt="Python 3.8+">
-  <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-536174" alt="Linux and macOS">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green" alt="MIT"></a>
-  <a href="https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml"><img src="https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
-</p>
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -s
+```
 
-<p align="center">
-  <img src="docs/assets/your-path.svg" alt="Traditional carrier-node benchmarks versus the actual device-to-VPS path; illustrative data">
-</p>
+**2. 在自己的设备上运行客户端**
 
-## 为什么需要 PingFlow？
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -c VPS_IP
+```
 
-### 1. 测自己的路径，而不是别人的测速成绩
+把 `VPS_IP` 换成 VPS 的地址或域名。服务端默认在 IPv4 和 IPv6 上监听 TCP 39001。只向可信测试客户端开放端口，测完按 Ctrl+C 并撤销临时防火墙规则。
 
-VPS 到预设运营商节点很快，不代表它与你所在地区、运营商和设备之间的连接也快。不同端点可能经过不同路由，遇到不同拥塞。PingFlow 把使用者放进测试链路：在自己的设备运行客户端，在 VPS 运行服务端。
+<details>
+<summary>jsDelivr 加速入口和 fish 用法</summary>
 
-### 2. 测持续交互，而不是单次探测
+GitHub Raw 下载较慢时用 jsDelivr。
 
-有时候，小包、大包的独立探测结果都很好，但真正建立 TCP 连接后，第一次、第二次应用数据交互，甚至后续某一次交互仍可能卡顿。问题不只是包的大小，还可能与连接内交互的时序有关。
+```bash
+# VPS
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i) -s
 
-![大小包独立探测与同一条 TCP 长连接内连续交互对比；早期和间歇性卡顿为示意](docs/assets/continuous-flow.svg)
+# 客户端
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i) -c VPS_IP
+```
 
-PingFlow 借鉴 iPerf3 的客户端—服务端持续测试方式。它每次只发送一个请求，等待完整回显，再继续下一次交互。默认每种负载连续测试 20 秒，每秒展示平均和最大 RTT，结束时统计 P95/P99 等长尾指标。
-
-如果怀疑连接初期存在卡顿，可以这样测试：
+使用 fish 或 POSIX sh 时，可以把入口脚本传给 sh。
 
 ```sh
-pingflow -c VPS_IP --warmup 0 --sizes 32,1300 -v
-```
-
-关闭默认的三次预热，将协议协商后的第一次回显纳入测量，并显示逐次交互结果。这里测量的是完整应用层请求—响应，并非逐个 TCP 包，不能单独定位字面意义上的第一、第二个 TCP 段或协议协商耗时；需要逐包归因时，应结合抓包。
-
-![TCP 握手与持久连接内请求响应延迟对比；示例数据，非实测](docs/assets/latency-comparison.svg)
-
-### 适用场景
-
-- **VPS 选型与验收：** 从自己真正会使用的设备和网络出发测试。
-- **排查偶发卡顿：** 不只看握手和中位数，关注连续交互与长尾。
-- **IPv4 / IPv6 对比：** 采用一致的应用负载和测试参数。
-
-它不是 ICMP Ping，也不测带宽；它与 iPerf3 互补，而不是替代 iPerf3。
-
-| 工具 | 主要测量对象 | 典型测量视角 |
-| --- | --- | --- |
-| ICMP Ping | ICMP 往返延迟 | 可达性与路径延迟 |
-| TCP Ping | TCP 建连耗时 | 连接建立阶段 |
-| iPerf3 | 持续吞吐量及带宽 | 两个指定端点的传输能力 |
-| [TcpQuality（TQ）](https://github.com/ibsgss/TcpQuality) | 全国三网多节点 TCP 探测、回程识别及可选测速/重传测试 | VPS 与运营商测速节点的线路视角 |
-| **PingFlow TCP** | **TCP 建连 + 长连接内连续请求响应 RTT、P95/P99 和长尾** | **自己的设备与 VPS 之间的交互延迟** |
-
-**TQ 与 PingFlow 的区别：** TQ 更适合快速了解 VPS 到各地区、各运营商的线路质量，标准探测使用 SYN，支持指定 IP 包长；PingFlow 则更适合在自己的客户端与 VPS 之间，直接测量已建立 TCP 长连接内的应用数据回显延迟，并统计 P50、P95、P99 和慢样本比例。TQ 还提供可选测速及国际互联重传测试。PingFlow 可以同时记录被测连接的双端重传计数和回显延迟。两者互补，IP 包长与应用负载大小、SYN 探测延迟与请求响应 RTT 不能直接等同。
-
-> **安全提示：** 服务端没有身份认证或加密。仅在测试期间允许可信客户端访问 TCP 39001；测试结束后停止服务并撤销临时防火墙规则。不要长期暴露公网。
-
-## 功能
-
-- 分别报告 TCP 建连 RTT 与已建立连接内的 request-response RTT
-- 同时支持 IPv4 与 IPv6
-- 一个服务端进程可同时监听 `0.0.0.0` 和 `[::]`
-- 默认测试 32 B 和 1300 B，也支持自定义负载大小
-- 默认每种负载测试 20 秒，每秒显示一次区间结果和 RTT 峰值曲线
-- 报告 min、median、p95、p99、max、长尾率和失败率
-- 默认启用 `TCP_NODELAY`
-- 支持双端 TCP 指标、终端曲线、原始 JSON/CSV 和可导出 SVG 的离线 HTML 报告
-- 单文件实现，仅依赖 Python 3 标准库
-
-## 快速开始：一行下载并运行
-
-无需预先安装，也无需 `sudo`。下面的短入口通过 jsDelivr 下载固定版本的 PingFlow 并
-校验 SHA-256（入口脚本本身来自 main，执行前可先查看 [源码](i)），用户侧下载过程不需要连接 GitHub。
-
-在 VPS 上一行下载并启动服务端：
-
-```bash
+# VPS
 curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- -s
-```
 
-在本地一行下载、校验并运行客户端（将 `VPS_IP` 替换为 VPS 的 IPv4、
-IPv6 或域名）：
-
-```bash
+# 客户端
 curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- -c VPS_IP
 ```
 
-两条命令都会使用临时目录，运行结束后自动清理，不会把 `pingflow` 安装
-到系统中。VPS 服务端在前台运行，按 `Ctrl+C` 停止。
+</details>
 
-## 一键安装
+## 选择测试模式
 
-Linux 和 macOS：
+| 要测什么 | VPS 参数 | 客户端参数 |
+| --- | --- | --- |
+| 长连接质量 | `-s` | `-c VPS_IP` |
+| IPv4 和 IPv6 合成一份报告 | `-s` | `-c VPS_HOST --both` |
+| 多台 VPS 对比 | 每台运行 `-s` | `-c IP1,IP2,IP3` |
+| 长连接质量、带宽和负载 RTT | `-s --full` | `-c VPS_IP --full` |
+| 带宽和负载 RTT | `-s --full` | `-c VPS_IP --speed` |
 
-```bash
-curl -fsSL https://github.com/lostornot/pingflow-tcp/releases/latest/download/install.sh | sudo sh
-```
+把表中参数接在启动命令后。双栈域名可将 `--both` 和 `--full` 一起用，也可用 `-c IPV4,IPV6` 一次传入两个地址。IPv6 地址不用加方括号。带宽模式需要两端都装 iperf3。
 
-安装脚本会校验 Release 中 `pingflow` 文件的 SHA-256。若希望先检查安装
-脚本，可以先下载再执行：
+每个地址默认约 40 秒。测试结束后，结果保存到 `pingflow-reports/`。可以打开[双栈在线报告示例](https://pingflow-reports.applehelpinca-asr.workers.dev/reports/33051528-ba90-4198-aa00-0f92a7f0e6c5)查看图表和「复制为 NodeSeek 格式」按钮。配置分享服务并在终端确认后才会上传。
+
+## 测的是什么
+
+PingFlow 分开测量 TCP 建连和同一条已建立连接中的应用数据回显。建连顺畅时，回显仍可能出现间歇性卡顿。TcpQuality 侧重从 VPS 到预设节点的线路测评，PingFlow 测的是你指定的设备和 VPS 之间的连接。[TcpQuality](https://github.com/ibsgss/TcpQuality)
+
+![同一条 TCP 长连接中的串行回显示意](docs/assets/continuous-flow.svg)
+
+## 安装到 PATH（可选）
+
+如果打算经常用，可以先下载并查看安装脚本，再把 `pingflow` 安装到 PATH。安装器会校验 Release 中程序的 SHA-256。
+
 
 ```bash
 curl -fsSL https://github.com/lostornot/pingflow-tcp/releases/latest/download/install.sh -o install-pingflow.sh
@@ -131,7 +82,7 @@ less install-pingflow.sh
 sudo sh install-pingflow.sh
 ```
 
-要求：Python 3.8 或更高版本，以及 `curl` 或 `wget`。
+安装后可直接输入 `pingflow`。以下示例的参数也可以接在一行启动命令后。
 
 ## 使用
 
@@ -150,18 +101,17 @@ pingflow -s -4
 pingflow -s -6
 ```
 
-如果服务器启用了防火墙，需要临时允许测试端口，例如：
+如果 VPS 使用 UFW，可以临时向测试客户端开放端口。将 `CLIENT_IP` 换成客户端的公网地址。
 
 ```bash
-sudo ufw allow 39001/tcp
+sudo ufw allow from CLIENT_IP to any port 39001 proto tcp
 ```
 
 服务端默认在前台运行，按 `Ctrl+C` 停止。关闭启动它的 SSH 会话时，
 服务端也会响应 `SIGHUP` 停止并释放监听端口。如果使用上面的“一行下载
 并运行”命令，停止后临时文件也会自动删除。
 
-如果提示 `TCP port 39001 is already in use`，说明已有 PingFlow 或其他
-程序占用了该端口，可先在 VPS 上确认占用进程：
+如果提示 `TCP port 39001 is already in use`，可在 Linux VPS 上查看哪个进程占用了端口。
 
 ```bash
 sudo ss -ltnp 'sport = :39001'
@@ -319,7 +269,7 @@ UDP 每个方向默认按对应方向 TCP 八流接收吞吐的 80% 发包。八
 
 HTML 和 SVG 在客户端遮住目标地址的后半部分，例如 `203.0.*.*` 和 `2001:db8:*:*:*:*:*:*`。手动标签使用文字、数字、空格、下划线和连字符时，可显示在掩码地址旁。原始 JSON 和 CSV 仍保留完整目标地址。
 
-配置 `PINGFLOW_UPLOAD_URL` 或传入 `--upload-url URL` 后，交互式客户端会在测试结束时询问是否上传，直接回车选择 No。确认后上传脱敏的单文件 HTML。任何取得分享链接的人都可查看。`--no-upload` 可关闭询问。[Cloudflare Workers＋R2 后端配置](sharing/cloudflare/README.md)
+设置分享服务的 `PINGFLOW_UPLOAD_TOKEN`，并配置 `PINGFLOW_UPLOAD_URL` 或传入 `--upload-url URL` 后，交互式客户端会在测试结束时询问是否上传，直接回车选择 No。确认后上传脱敏的单文件 HTML。任何取得分享链接的人都可查看。`--no-upload` 可关闭询问。[Cloudflare Workers＋R2 后端配置](sharing/cloudflare/README.md)
 
 打开在线报告，点击 **复制为 NodeSeek 格式**，把 Markdown 粘贴进 NodeSeek 发帖编辑器。每个已测的 IP 协议栈占一个图片标签页，正文末尾附完整报告链接。用双栈域名加 `--both`，或在同一个 `-c` 中列出 IPv4 和 IPv6 地址，就能生成一份双栈报告。
 
@@ -362,17 +312,14 @@ HTML 和 SVG 在客户端遮住目标地址的后半部分，例如 `203.0.*.*` 
 回显服务端只接受 PingFlow 协议，payload 上限为 1 MiB，且响应大小与请求
 大小相同。UDP 测试使用单独的 iperf3 监听服务。
 
-服务端保留 v1 回显协议。客户端默认优先协商 v2，`--no-tcp-info` 可强制使用 v1。v2 保留同样
-的回显负载格式，在握手时附带首份快照，并在每次回显收完后接受一个字节的查询，
-返回定长快照。服务端在协商完成后使用同一条连接提供回显和快照。
+服务端保留 v1 回显协议。客户端默认优先协商 v3，可与旧服务端协商 v2 或 v1，`--no-tcp-info` 可强制使用 v1。v2 和 v3 在握手时提供首份快照，并在回显计时结束后响应快照查询。v3 加入发送段计数，用于计算重传率。
 
 ## 安全提示
 
-PingFlow 服务端没有身份认证或加密。建议仅在测试期间开放端口，完成后
-停止服务并删除临时防火墙规则：
+PingFlow 服务端没有身份认证或加密。测试完成后停止服务，并删除为测试客户端添加的临时规则。
 
 ```bash
-sudo ufw delete allow 39001/tcp
+sudo ufw delete allow from CLIENT_IP to any port 39001 proto tcp
 ```
 
 ## 与 iPerf3 的区别

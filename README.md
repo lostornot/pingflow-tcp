@@ -1,91 +1,77 @@
-<h1 align="center">PingFlow TCP</h1>
+# PingFlow TCP
 
-<h3 align="center">测你的真实体验，而不只是线路指标。</h3>
-<h3 align="center">Measure your experience, not just the network.</h3>
+Measure TCP connection setup and persistent request-response latency between your device and a VPS. Compare tail latency, retransmissions and optional throughput in one report.
 
-<p align="center">
-  测速节点再快，也不代表你的连接快；大小包探测正常，也不代表后续交互稳定。
-</p>
+[English](README.md) · [简体中文](README.zh-CN.md) · [Releases](https://github.com/lostornot/pingflow-tcp/releases)
 
-<p align="center">
-  Fast benchmark nodes do not guarantee a fast connection to you.<br>
-  Healthy small and large probes do not guarantee a responsive TCP flow.
-</p>
-
-<p align="center">
-  PingFlow TCP 是一款轻量级、零第三方 Python 依赖的网络诊断工具。<br>
-  在自己的设备与 VPS 之间持续进行 TCP 请求—响应测试，对比建连和连接内交互延迟，帮助发现早期及间歇性卡顿。
-</p>
-
-<p align="center">
-  PingFlow TCP is a lightweight, dependency-free Python diagnostic tool.<br>
-  Run a continuous TCP request-response test between your own device and VPS, compare handshake and established-flow latency, and uncover early or intermittent stalls.
-</p>
-
-<p align="center">
-  <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://github.com/lostornot/pingflow-tcp/releases">Releases</a>
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB" alt="Python 3.8+">
-  <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-536174" alt="Linux and macOS">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green" alt="MIT"></a>
-  <a href="https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml"><img src="https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
-</p>
-
-<p align="center">
-  <img src="docs/assets/your-path.svg" alt="Traditional carrier-node benchmarks versus the actual device-to-VPS path; illustrative data">
-</p>
-
-## Why PingFlow?
-
-### 1. Your path, not someone else's benchmark
-
-A good result to a predefined carrier node does not guarantee a good result from your own ISP, location or device. Routing and congestion can differ between endpoints. PingFlow puts you in the test: run the client on your actual device and the server on your VPS.
-
-### 2. Test the flow, not just a snapshot
-
-Small and large standalone probes may both look healthy, yet the first few application-data exchanges or a later exchange inside an established connection can stall. Packet size alone does not tell the whole story: the order and timing of exchanges matter too.
-
-![Standalone probes versus sequential request-response exchanges, including illustrative early and intermittent stalls](docs/assets/continuous-flow.svg)
-
-Like iPerf3, PingFlow uses a client/server test over a sustained period. It sends one request at a time and waits for the full echo. Each default payload test takes 20 seconds and shows per-second average/max RTT. The final report shows tail latency with P95/P99.
-
-For suspected startup delays, run:
-
-```sh
-pingflow -c VPS_IP --warmup 0 --sizes 32,1300 -v
-```
-
-This includes the first measured echo after protocol negotiation and prints individual samples. The default three warm-up exchanges are excluded from RTT statistics. PingFlow measures complete application exchanges, not individual TCP packets; it cannot isolate the literal first or second TCP segment or separately time protocol negotiation. Use packet captures when packet-level attribution is needed.
-
-![TCP handshake versus persistent TCP request-response latency; illustrative data, not a benchmark](docs/assets/latency-comparison.svg)
-
-Use PingFlow to:
-
-- **Choose or evaluate a VPS:** test from the device and network you will actually use.
-- **Diagnose stalls:** compare handshake timing with sequential exchange latency and look beyond the median.
-- **Compare IPv4 and IPv6:** use identical application payloads and test settings.
+![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-3776AB)
+![Linux and macOS](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-536174)
+[![CI](https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml/badge.svg)](https://github.com/lostornot/pingflow-tcp/actions/workflows/test.yml)
 
 ## Quick start
 
-Requires Python 3.8+ on Linux or macOS. No third-party Python packages or permanent installation are needed.
+Use Bash or Zsh on Linux or macOS with Python 3.8+ and curl. The [launcher](i) downloads a pinned release, verifies its SHA-256 and starts PingFlow without installing it or requiring sudo.
 
-> **Security:** The test server has no authentication or encryption. Restrict TCP port 39001 to trusted test clients, stop the server after testing, and remove any temporary firewall rule. Do not leave it exposed publicly.
+**1. Start the server on your VPS**
 
-**1. On your VPS (server):**
-
-```sh
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- -s
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -s
 ```
 
-**2. On your local machine (client):**
+**2. Run the client from your own connection**
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -c VPS_IP
+```
+
+Replace `VPS_IP` with your VPS IP address or hostname. The server listens on IPv4 and IPv6 on TCP 39001. Allow access from trusted test clients only, press Ctrl+C when finished and remove temporary firewall rules.
+
+<details>
+<summary>jsDelivr mirror and fish shell</summary>
+
+When GitHub Raw is slow or unavailable, use jsDelivr.
+
+```bash
+# VPS
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i) -s
+
+# Client
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i) -c VPS_IP
+```
+
+In fish or POSIX sh, pipe the launcher to sh.
 
 ```sh
+# VPS
+curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- -s
+
+# Client
 curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- -c VPS_IP
 ```
 
-Replace `VPS_IP` with your VPS address or hostname. The foreground server listens on TCP 39001 by default; press Ctrl+C when finished. The runner downloads a pinned release of PingFlow, verifies its SHA-256 and runs it without installing it. The bootstrap script is fetched from the main branch; review [its source](i) before running it if desired. No sudo is needed for the runner itself.
+</details>
+
+## Pick a test
+
+| Goal | VPS flags | Client flags |
+| --- | --- | --- |
+| Connection quality | `-s` | `-c VPS_IP` |
+| Compare IPv4 and IPv6 in one report | `-s` | `-c VPS_HOST --both` |
+| Compare multiple VPS addresses | `-s` on each VPS | `-c IP1,IP2,IP3` |
+| Connection quality, bandwidth and load RTT | `-s --full` | `-c VPS_IP --full` |
+| Bandwidth and load RTT | `-s --full` | `-c VPS_IP --speed` |
+
+Use these flags after the launcher. You can combine `--both` with `--full`, or pass both literal addresses as `-c IPV4,IPV6`. An IPv6 literal needs no brackets. Bandwidth modes require iperf3 on both ends.
+
+The default test takes about 40 seconds per address and saves a report bundle under `pingflow-reports/`. Open the [dual-stack online example](https://pingflow-reports.applehelpinca-asr.workers.dev/reports/33051528-ba90-4198-aa00-0f92a7f0e6c5) to see the charts and the NodeSeek copy button. Upload requires a configured endpoint and confirmation at the end of the test.
+
+## What PingFlow measures
+
+PingFlow measures TCP connect time and repeated application echoes on the same established connection. Use it to see whether an apparently fast handshake is followed by slow exchanges or a long tail.
+
+![Sequential echoes reveal early and intermittent stalls in the same TCP connection](docs/assets/continuous-flow.svg)
+
+If you are diagnosing the first exchange, use `--warmup 0 -v` to record it. The default run excludes three warm-up exchanges. For packet-level diagnosis, use packet captures.
 
 ## What the results look like
 
@@ -111,9 +97,7 @@ If the connect median is 50 ms but the established-flow median is 170 ms, the tw
 | [TcpQuality (TQ)](https://github.com/ibsgss/TcpQuality) | Multi-ISP TCP probing, routing and optional throughput/retransmission tests | Carrier-node and VPS route survey |
 | **PingFlow TCP** | **Connect RTT + sequential established-flow request-response RTT, P95/P99** | **Interactive latency on your chosen device-to-VPS path** |
 
-**TcpQuality vs. PingFlow:** TQ is useful for surveying a VPS across predefined carrier and regional targets, including SYN probes with configurable IP packet sizes. PingFlow instead lets you test your own client-to-VPS path using repeated application-data echoes inside one established TCP connection, reporting P50/P95/P99 and slow-sample rate. TQ offers optional throughput and international TCP retransmission tests. PingFlow can record endpoint retransmissions alongside echo latency on the connection under test. The tools are complementary, and their packet-size and latency measurements are not directly interchangeable.
-
-PingFlow is complementary to iPerf3 and is not affiliated with the ESnet iPerf project.
+TcpQuality surveys routes from a VPS to predefined targets. PingFlow measures the path between the device and VPS you choose. PingFlow uses iPerf3 for its optional bandwidth phases and is an independent project.
 
 ## Features
 
@@ -135,7 +119,7 @@ less install-pingflow.sh
 sudo sh install-pingflow.sh
 ```
 
-The installer verifies the release program checksum. See [Releases](https://github.com/lostornot/pingflow-tcp/releases) for downloadable assets.
+Once installed, use `pingflow` directly with the same options shown below. The installer verifies the release program checksum. See [Releases](https://github.com/lostornot/pingflow-tcp/releases) for downloadable assets.
 
 ## Usage
 
@@ -193,7 +177,7 @@ You can append `--full` or `--speed` to the server and client one-line commands 
 
 HTML and SVG reports mask addresses on the client, for example `203.0.*.*` or `2001:db8:*:*:*:*:*:*`. A custom label using letters, digits, spaces, underscores or hyphens can appear next to the masked address. Full endpoint addresses and failure details can remain in local raw files.
 
-Configure `PINGFLOW_UPLOAD_URL` or pass `--upload-url URL`. An interactive client asks `Upload shareable report? [y/N]` after saving its outputs. Only an explicit yes sends a standalone HTML copy with the same masking. Anyone with the link can open it. `--no-upload` disables the prompt. A self-hosted [Cloudflare Worker and R2 configuration](sharing/cloudflare/README.md) is included.
+Set `PINGFLOW_UPLOAD_TOKEN` for your report service and configure `PINGFLOW_UPLOAD_URL` or pass `--upload-url URL`. An interactive client asks `Upload shareable report? [y/N]` after saving its outputs. Only an explicit yes sends a standalone HTML copy with the same masking. Anyone with the link can open it. `--no-upload` disables the prompt. A self-hosted [Cloudflare Worker and R2 configuration](sharing/cloudflare/README.md) is included.
 
 On the hosted report, choose **复制为 NodeSeek 格式** and paste into the NodeSeek post editor. The Markdown embeds a chart in a tab for each available IP family and links to the full report. For a combined report, use a hostname with IPv4 and IPv6 and add `--both`, or supply both addresses in one `-c` run.
 
@@ -207,10 +191,11 @@ This measures a controlled TCP echo exchange, not actual proxy or application pe
 
 ## Security and cleanup
 
-The server is a temporary diagnostic endpoint, not an authenticated or encrypted service. Restrict access with a firewall, stop it when finished, and remove any temporary rules. If you added an unrestricted UFW rule during a controlled test, remove it with:
+The temporary test server has no authentication or encryption. For UFW, replace `CLIENT_IP` with your test client's public IP. Remove the rule when the test finishes.
 
 ```sh
-sudo ufw delete allow 39001/tcp
+sudo ufw allow from CLIENT_IP to any port 39001 proto tcp
+sudo ufw delete allow from CLIENT_IP to any port 39001 proto tcp
 ```
 
 The server exits on Ctrl+C or SSH hangup. The echo protocol caps the payload at 1 MiB and echoes the same number of bytes received. UDP measurements use the separate iperf3 listener.
