@@ -54,19 +54,21 @@ treating the failure as a code defect.
 - Keep `-n/--count` as a fixed-sample alternative to `-t/--time`, and keep
   `-v` for per-sample output.
 - Keep TCP connect RTT and established request-response RTT separate.
-- Keep v1 echoes compatible with released clients and servers. Keep v2
-  TCP-info queries outside measured echo RTT, report unavailable data as
-  missing, and reset retransmission baselines on each new connection.
+- Keep v1 echoes and v2 telemetry compatible with released clients and servers.
+  Keep v2 and v3 TCP-info queries outside measured echo RTT, report unavailable
+  counters as missing, and reset retransmission baselines on each new connection.
 - Keep exported HTML usable offline and distinguish retransmission observation
   windows from exact packet timings.
-- Local reports may contain target addresses. Upload only a separate anonymized
-  HTML copy after the user confirms in the terminal. Keep the default No.
+- Mask target IPs before rendering HTML or SVG. Raw JSON and CSV may contain
+  full addresses. Upload only a separate masked HTML copy after terminal consent.
+  Keep the default No. Generate NodeSeek image tabs from the same masked data.
 - Use `-S/--size` as the primary single application-payload option; retain
   `-l/--length` for compatibility and `--sizes` for multiple payload sizes.
 - Preserve Python-standard-library-only operation unless the user explicitly
   approves a dependency.
 - Only `--full` and `--speed` require an external iperf3 executable. Finish all
-  quality probes before throughput. Serialize bandwidth targets and directions.
+  idle probes before throughput. Use a separate, paced echo flow for load RTT.
+  Serialize bandwidth targets and directions.
 - Report receiver throughput and UDP loss/jitter. Keep unavailable retransmit
   counts missing and derive UDP rates separately from TCP in each direction.
 - Treat PingFlow as complementary to iPerf3, not affiliated with it.

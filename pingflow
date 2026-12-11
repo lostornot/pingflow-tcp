@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import datetime, timezone
 import errno
+import ipaddress
 import json
 import math
 import os
@@ -41,6 +42,9 @@ DEFAULT_CONNECT_COUNT = 10
 DEFAULT_WARMUP = 3
 DEFAULT_IPERF_PORT = 5201
 DEFAULT_SPEED_SECONDS = 10
+LOAD_PROBE_INTERVAL = 0.1
+SPEED_BASELINE_SECONDS = 2.0
+LOAD_PERCENTILES = ("median", "p95", "p99")
 SPEED_GROUPS = (("tcp", 1, "TCP single stream"), ("tcp", 8, "TCP 8 streams"), ("udp", 1, "UDP"))
 SPEED_DIRECTIONS = ("upload", "download")
 UDP_RATE_PERCENT = 80
@@ -53,6 +57,13 @@ TCP_INFO_HELLO = b"PINGFLOW\x02"
 TCP_INFO_ACK = b"OK\x02"
 TCP_INFO_QUERY = b"\x01"
 TCP_INFO_FRAME = struct.Struct("!QQQ")
+TCP_RATE_FRAME = struct.Struct("!QQQQ")
+PROTOCOL = {
+    1: (PROTOCOL_HELLO, PROTOCOL_ACK),
+    2: (TCP_INFO_HELLO, TCP_INFO_ACK),
+    3: (b"PINGFLOW\x03", b"OK\x03"),
+}
+PROTOCOL_VERSIONS = {hello: version for version, (hello, _) in PROTOCOL.items()}
 TCP_INFO_MISSING = (1 << 64) - 1
 HELLO_SIZE = len(PROTOCOL_HELLO) + 4
 SERVER_BANNER_RULE = "-" * 60
@@ -70,6 +81,7 @@ class TCPInfo(NamedTuple):
     retransmissions: Optional[int] = None
     srtt_us: Optional[int] = None
     cwnd_bytes: Optional[int] = None
+    segments_sent: Optional[int] = None
 
 
 class ProgressSample(NamedTuple):
@@ -82,13 +94,14 @@ class ProgressSample(NamedTuple):
 def read_tcp_info(sock: socket.socket) -> TCPInfo:
     try:
         if sys.platform.startswith("linux"):
-            # Linux UAPI tcp_info, through tcpi_total_retrans.
-            data = sock.getsockopt(socket.IPPROTO_TCP, getattr(socket, "TCP_INFO", 11), 104)
+            # Linux UAPI tcp_info, through tcpi_segs_out when available.
+            data = sock.getsockopt(socket.IPPROTO_TCP, getattr(socket, "TCP_INFO", 11), 140)
             if len(data) >= 104:
                 retransmissions = struct.unpack_from("=I", data, 100)[0]
                 srtt, _, _, cwnd = struct.unpack_from("=4I", data, 68)
                 mss = struct.unpack_from("=I", data, 16)[0]
-                return TCPInfo(retransmissions, srtt, cwnd * mss)
+                segments_sent = struct.unpack_from("=I", data, 136)[0] if len(data) >= 140 else None
+                return TCPInfo(retransmissions, srtt, cwnd * mss, segments_sent)
         elif sys.platform == "darwin":
             # XNU public tcp_connection_info. Older kernels may omit the trailing packet counter.
             option = getattr(socket, "TCP_CONNECTION_INFO", 0x106)
@@ -97,29 +110,45 @@ def read_tcp_info(sock: socket.socket) -> TCPInfo:
                 cwnd = struct.unpack_from("=I", data, 24)[0]
                 srtt = struct.unpack_from("=I", data, 44)[0]
                 retransmissions = struct.unpack_from("=Q", data, 104)[0] if len(data) >= 112 else None
-                return TCPInfo(retransmissions, srtt * 1000, cwnd)
+                segments_sent = struct.unpack_from("=Q", data, 56)[0] if len(data) >= 64 else None
+                return TCPInfo(retransmissions, srtt * 1000, cwnd, segments_sent)
     except OSError:
         pass
     return TCPInfo()
 
 
-def pack_tcp_info(sock: socket.socket) -> bytes:
-    return TCP_INFO_FRAME.pack(*(
-        value if value is not None else TCP_INFO_MISSING for value in read_tcp_info(sock)
+def pack_tcp_info(sock: socket.socket, protocol: int) -> bytes:
+    frame = TCP_RATE_FRAME if protocol == 3 else TCP_INFO_FRAME
+    return frame.pack(*(
+        value if value is not None else TCP_INFO_MISSING for value in read_tcp_info(sock)[:frame.size // 8]
     ))
 
 
-def recv_tcp_info(sock: socket.socket) -> TCPInfo:
+def recv_tcp_info(sock: socket.socket, protocol: int) -> TCPInfo:
+    frame = TCP_RATE_FRAME if protocol == 3 else TCP_INFO_FRAME
     return TCPInfo(*(
         value if value != TCP_INFO_MISSING else None
-        for value in TCP_INFO_FRAME.unpack(recv_exact(sock, TCP_INFO_FRAME.size))
+        for value in frame.unpack(recv_exact(sock, frame.size))
     ))
+
+
+def counter_delta(first: Optional[int], last: Optional[int]) -> Optional[int]:
+    return last - first if first is not None and last is not None and last >= first else None
+
+
+def retransmission_percent(retransmissions: Optional[int], sent: Optional[int]) -> Optional[float]:
+    if retransmissions is not None and sent and retransmissions <= sent:
+        return 100.0 * retransmissions / sent
+    return None
 
 
 def sample_tcp_info(before: TCPInfo, after: TCPInfo) -> Dict[str, Any]:
-    first, last = before.retransmissions, after.retransmissions
+    retransmissions = counter_delta(before.retransmissions, after.retransmissions)
+    sent = counter_delta(before.segments_sent, after.segments_sent)
     return {
-        "retransmissions": last - first if first is not None and last is not None and last >= first else None,
+        "retransmissions": retransmissions,
+        "segments_sent": sent,
+        "retransmission_percent": retransmission_percent(retransmissions, sent),
         "srtt_ms": after.srtt_us / 1000 if after.srtt_us is not None else None,
         "cwnd_bytes": after.cwnd_bytes,
     }
@@ -149,22 +178,22 @@ class PingFlowHandler(socketserver.BaseRequestHandler):
         conn.settimeout(10.0)
         try:
             hello = recv_exact(conn, HELLO_SIZE)
-            protocol = hello[:-4]
-            if protocol not in (PROTOCOL_HELLO, TCP_INFO_HELLO):
+            protocol = PROTOCOL_VERSIONS.get(hello[:-4])
+            if protocol is None:
                 return
             payload_size = struct.unpack("!I", hello[-4:])[0]
             if payload_size < 1 or payload_size > MAX_PAYLOAD:
                 return
-            telemetry = protocol == TCP_INFO_HELLO
-            conn.sendall(TCP_INFO_ACK + pack_tcp_info(conn) if telemetry else PROTOCOL_ACK)
+            ack = PROTOCOL[protocol][1]
+            conn.sendall(ack + pack_tcp_info(conn, protocol) if protocol > 1 else ack)
             conn.settimeout(60.0)
             while True:
                 payload = recv_exact(conn, payload_size)
                 conn.sendall(payload)
-                if telemetry:
+                if protocol > 1:
                     if recv_exact(conn, 1) != TCP_INFO_QUERY:
                         return
-                    conn.sendall(pack_tcp_info(conn))
+                    conn.sendall(pack_tcp_info(conn, protocol))
         except (ConnectionError, OSError, socket.timeout):
             return
 
@@ -314,26 +343,25 @@ def connect_socket(
     return sock, elapsed_ms
 
 
-def negotiate_flow(sock: socket.socket, payload_size: int, telemetry: bool) -> TCPInfo:
-    hello = TCP_INFO_HELLO if telemetry else PROTOCOL_HELLO
-    expected = TCP_INFO_ACK if telemetry else PROTOCOL_ACK
+def negotiate_flow(sock: socket.socket, payload_size: int, protocol: int) -> TCPInfo:
+    hello, expected = PROTOCOL[protocol]
     try:
         sock.sendall(hello + struct.pack("!I", payload_size))
         ack = recv_exact(sock, len(expected))
     except OSError as exc:
-        if telemetry:
+        if protocol > 1:
             raise UnsupportedTelemetry("server did not accept TCP telemetry") from exc
         raise
     if ack != expected:
-        if telemetry:
+        if protocol > 1:
             raise UnsupportedTelemetry("server did not accept TCP telemetry")
         raise PingFlowError("server did not return a valid PingFlow handshake")
-    return recv_tcp_info(sock) if telemetry else TCPInfo()
+    return recv_tcp_info(sock, protocol) if protocol > 1 else TCPInfo()
 
 
-def request_tcp_info(sock: socket.socket) -> TCPInfo:
+def request_tcp_info(sock: socket.socket, protocol: int) -> TCPInfo:
     sock.sendall(TCP_INFO_QUERY)
-    return recv_tcp_info(sock)
+    return recv_tcp_info(sock, protocol)
 
 
 def exchange(sock: socket.socket, payload: bytes) -> float:
@@ -389,11 +417,11 @@ def open_persistent_flow(
     timeout: float,
     tcp_nodelay: bool,
     payload_size: int,
-    telemetry: bool,
+    protocol: int,
 ) -> Tuple[socket.socket, TCPInfo]:
     sock, _elapsed_ms = connect_socket(family, sockaddr, timeout, tcp_nodelay)
     try:
-        baseline = negotiate_flow(sock, payload_size, telemetry)
+        baseline = negotiate_flow(sock, payload_size, protocol)
     except BaseException:
         sock.close()
         raise
@@ -402,14 +430,14 @@ def open_persistent_flow(
 
 def run_warmup(
     sock: socket.socket, payload_size: int, warmup_count: int,
-    telemetry: bool, baseline: TCPInfo, cancelled: threading.Event,
+    protocol: int, baseline: TCPInfo, cancelled: threading.Event,
 ) -> TCPInfo:
     for sequence in range(warmup_count):
         if cancelled.is_set():
             break
         exchange(sock, make_payload(sequence, payload_size))
-        if telemetry:
-            baseline = request_tcp_info(sock)
+        if protocol > 1:
+            baseline = request_tcp_info(sock, protocol)
     return baseline
 
 
@@ -492,6 +520,7 @@ def measure_flow_rtt(
     timeline_start: float,
     emit: Callable[[str], None],
     cancelled: threading.Event,
+    ready: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     samples: List[float] = []
     raw_samples: List[Dict[str, Any]] = []
@@ -499,11 +528,12 @@ def measure_flow_rtt(
     errors = 0
     connections = 0
     telemetry_errors = 0
-    server_telemetry = telemetry
+    server_protocol = 3 if telemetry else 1
     server_baseline = TCPInfo()
     server_observed_at: Optional[float] = None
     tcp_summary = {
-        side: {"retransmissions": None, "observed_samples": 0, "srtt_ms": None, "cwnd_bytes": None}
+        side: {"retransmissions": None, "observed_samples": 0, "srtt_ms": None, "cwnd_bytes": None,
+               "segments_sent": None, "rate_observed_samples": 0, "retransmission_percent": None}
         for side in ("client", "server")
     }  # type: Dict[str, Dict[str, Any]]
     sock: Optional[socket.socket] = None
@@ -535,22 +565,22 @@ def measure_flow_rtt(
         failure = None
         try:
             if sock is None:
-                try:
-                    sock, server_baseline = open_persistent_flow(
-                        family, sockaddr, timeout, tcp_nodelay, payload_size, server_telemetry
-                    )
-                except UnsupportedTelemetry:
-                    sock, server_baseline = open_persistent_flow(
-                        family, sockaddr, timeout, tcp_nodelay, payload_size, False
-                    )
-                    server_telemetry = False
+                while sock is None:
+                    try:
+                        sock, server_baseline = open_persistent_flow(
+                            family, sockaddr, timeout, tcp_nodelay, payload_size, server_protocol
+                        )
+                    except UnsupportedTelemetry:
+                        server_protocol -= 1
                 connections += 1
                 connection_id = connections
                 reconnect = connections > 1
                 server_baseline = run_warmup(
-                    sock, payload_size, warmup, server_telemetry, server_baseline, cancelled
+                    sock, payload_size, warmup, server_protocol, server_baseline, cancelled
                 )
                 server_observed_at = time.perf_counter() - measurement_started
+                if ready is not None:
+                    ready.set()
             if cancelled.is_set():
                 break
             if telemetry:
@@ -569,9 +599,9 @@ def measure_flow_rtt(
         completed_at = time.perf_counter() - measurement_started
         if telemetry and sock is not None and echo_started:
             after = read_tcp_info(sock)
-            if server_telemetry and outcome == "success":
+            if server_protocol > 1 and outcome == "success":
                 try:
-                    server_after = request_tcp_info(sock)
+                    server_after = request_tcp_info(sock, server_protocol)
                     server_before = server_baseline
                     observed_from = server_observed_at
                     observed_to = time.perf_counter() - measurement_started
@@ -607,6 +637,10 @@ def measure_flow_rtt(
                 if delta is not None:
                     stats["retransmissions"] = (stats["retransmissions"] or 0) + delta
                     stats["observed_samples"] += 1
+                    sent = metrics["segments_sent"]
+                    if sent is not None and sent >= delta:
+                        stats["segments_sent"] = (stats["segments_sent"] or 0) + sent
+                        stats["rate_observed_samples"] += 1
         if collect_samples:
             record = {
                 "sample": sequence, "started_s": sample_started_at, "ended_s": completed_at,
@@ -695,6 +729,10 @@ def measure_flow_rtt(
                 emit,
             )
 
+    for stats in tcp_summary.values():
+        if stats["rate_observed_samples"] == stats["observed_samples"]:
+            stats["retransmission_percent"] = retransmission_percent(stats["retransmissions"], stats["segments_sent"])
+
     return {
         "samples_ms": samples,
         "attempted": sequence,
@@ -705,7 +743,7 @@ def measure_flow_rtt(
         "errors": errors,
         "persistent_connections": connections,
         "raw_samples": raw_samples,
-        "tcp": dict(tcp_summary, server_protocol=2 if server_telemetry else 1, telemetry_errors=telemetry_errors),
+        "tcp": dict(tcp_summary, server_protocol=server_protocol, telemetry_errors=telemetry_errors),
     }
 
 
@@ -813,6 +851,11 @@ def make_result(
     return result
 
 
+def retransmission_text(count: Optional[int], rate: Optional[float]) -> str:
+    percentage = "{:.2f}%".format(rate) if rate is not None else "n/a"
+    return "{} ({})".format(count if count is not None else "n/a", percentage)
+
+
 def print_result(result: Dict[str, Any]) -> None:
     connect = result["connect"]
     flow = result["flow"]
@@ -849,11 +892,10 @@ def print_result(result: Dict[str, Any]) -> None:
         counts = []
         for side in ("client", "server"):
             stats = tcp[side]
-            total = stats["retransmissions"]
             srtt = "{:.3f} ms".format(stats["srtt_ms"]) if stats["srtt_ms"] is not None else "n/a"
             cwnd = "{} B".format(stats["cwnd_bytes"]) if stats["cwnd_bytes"] is not None else "n/a"
             counts.append("{} retrans={} ({}/{} samples) SRTT={} CWND={}".format(
-                side, total if total is not None else "n/a", stats["observed_samples"],
+                side, retransmission_text(stats["retransmissions"], stats["retransmission_percent"]), stats["observed_samples"],
                 result["attempted_samples"], srtt, cwnd,
             ))
         print("[TCP Info] {}  reconnects={}  telemetry errors={}".format(
@@ -1028,7 +1070,7 @@ def iperf_metrics(report: Dict[str, Any], transport: str) -> Dict[str, Any]:
 
 
 def run_iperf_stage(executable: str, family: int, address: str, args: argparse.Namespace,
-                    stage: Dict[str, Any]) -> None:
+                    stage: Dict[str, Any]) -> Optional[Tuple[float, float]]:
     command = [executable, "-c", address, "-p", str(args.iperf_port), "-J",
                "-6" if family == socket.AF_INET6 else "-4",
                "-P", str(stage["streams"]), "-t", str(args.speed_time), "--connect-timeout",
@@ -1038,8 +1080,10 @@ def run_iperf_stage(executable: str, family: int, address: str, args: argparse.N
     if stage["transport"] == "udp":
         command.extend(("-u", "-b", str(stage["target_rate_bps"])))
     try:
+        started = time.perf_counter()
         process = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
                                  text=True, timeout=args.speed_time + 15 + min(args.timeout, 30))
+        finished = time.perf_counter()
         try:
             report = json.loads(process.stdout)
         except ValueError:
@@ -1056,14 +1100,83 @@ def run_iperf_stage(executable: str, family: int, address: str, args: argparse.N
         except (KeyError, ValueError, TypeError, AttributeError):
             raise PingFlowError("iperf3 returned no usable {} summary".format(stage["transport"]))
         stage["status"] = "ok"
+        end = report["end"]
+        sent = end.get("sum_sent") or end.get("sum", {})
+        seconds = iperf_metric(sent, "seconds")
+        if seconds:
+            # Only use the interval common to every placement of the measured
+            # traffic inside the process lifetime. Exclude setup and teardown.
+            duration = min(seconds, args.speed_time, finished - started)
+            return finished - duration, started + duration
     except subprocess.TimeoutExpired:
         stage.update(status="error", error="iperf3 did not finish before its timeout")
     except (OSError, UnicodeError, PingFlowError) as exc:
         stage.update(status="error", error=str(exc))
+    return None
+
+
+def measure_load_probes(family: int, sockaddr: Tuple[Any, ...], payload: int,
+                        args: argparse.Namespace, timeline_start: float,
+                        cancelled: threading.Event, duration: Optional[float] = None,
+                        ready: Optional[threading.Event] = None) -> Dict[str, Any]:
+    return measure_flow_rtt(
+        family, sockaddr, payload, count=None, duration=duration, interval=LOAD_PROBE_INTERVAL,
+        report_interval=DEFAULT_REPORT_INTERVAL, timeout=args.timeout, warmup=1,
+        tcp_nodelay=args.tcp_nodelay, verbose=False, show_progress=False, telemetry=False,
+        collect_samples=True, chart=False, timeline_start=timeline_start,
+        emit=print, cancelled=cancelled, ready=ready,
+    )
+
+
+def summarize_load_rtt(probes: Dict[str, Any], window: Optional[Tuple[float, float]],
+                       baseline: Dict[str, Any], timeline_start: float, raw: bool) -> Dict[str, Any]:
+    offset = probes["timeline_offset_s"]
+    selected = []
+    idle = {key: baseline["rtt_ms"][key] for key in LOAD_PERCENTILES}
+    result: Dict[str, Any] = {"payload_bytes": baseline["payload_bytes"], "baseline_rtt_ms": idle,
+                              "attempted_samples": 0, "completed_samples": 0, "rtt_ms": None,
+                              "increase_ms": None, "increase_percent": None}
+    if window is not None and window[0] < window[1]:
+        start, end = (edge - timeline_start for edge in window)
+        result.update(window_started_s=start, window_ended_s=end)
+        for sample in probes["raw_samples"]:
+            started = offset + sample["started_s"]
+            if started < start or offset + sample["ended_s"] > end:
+                continue
+            selected.append(dict(sample, started_s=started, ended_s=offset + sample["ended_s"]))
+    values = [sample["rtt_ms"] for sample in selected if sample["rtt_ms"] is not None]
+    result.update(attempted_samples=len(selected), completed_samples=len(values))
+    if values:
+        stats = summarize(values)
+        loaded = {key: stats[key] for key in LOAD_PERCENTILES}
+        increase = {key: loaded[key] - idle[key] for key in LOAD_PERCENTILES}
+        result.update(rtt_ms=loaded, increase_ms=increase,
+                      increase_percent={key: 100.0 * increase[key] / idle[key] if idle[key] > 0 else None
+                                        for key in LOAD_PERCENTILES})
+    if raw:
+        result["samples"] = selected
+    return result
+
+
+def run_iperf_with_rtt(executable: str, family: int, address: str, sockaddr: Tuple[Any, ...],
+                       args: argparse.Namespace, stage: Dict[str, Any], timeline_start: float,
+                       baseline: Dict[str, Any]) -> None:
+    stopped, ready = threading.Event(), threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        probes = pool.submit(measure_load_probes, family, sockaddr, baseline["payload_bytes"],
+                             args, timeline_start, stopped, None, ready)
+        try:
+            ready.wait(args.timeout)
+            window = run_iperf_stage(executable, family, address, args, stage)
+        finally:
+            stopped.set()
+    stage["load_rtt"] = summarize_load_rtt(probes.result(), window, baseline,
+                                           timeline_start, args.collect_samples)
 
 
 def run_speed(executable: str, host: str, family: int, sockaddr: Tuple[Any, ...],
-              args: argparse.Namespace, timeline_start: float, console: Callable[[str], None]
+              args: argparse.Namespace, timeline_start: float, console: Callable[[str], None],
+              baseline: Optional[Dict[str, Any]] = None,
               ) -> Tuple[Dict[str, Any], List[str]]:
     address = str(sockaddr[0])
     if family == socket.AF_INET6 and sockaddr[3] and "%" not in address:
@@ -1092,7 +1205,10 @@ def run_speed(executable: str, host: str, family: int, sockaddr: Tuple[Any, ...]
                 if not args.json:
                     info = " at {:.2f} Mbps".format(stage["target_rate_bps"] / 1e6) if transport == "udp" else ""
                     console("[iperf3] {} | {} s{}".format(title, args.speed_time, info))
-                run_iperf_stage(executable, family, address, args, stage)
+                if baseline is None:
+                    run_iperf_stage(executable, family, address, args, stage)
+                else:
+                    run_iperf_with_rtt(executable, family, address, sockaddr, args, stage, timeline_start, baseline)
             stage.update(started_s=started, ended_s=time.perf_counter() - timeline_start)
             if stage["status"] != "ok":
                 failures.append("{}: {}".format(title, stage["error"]))
@@ -1184,8 +1300,10 @@ def print_client_summary(results: Sequence[Dict[str, Any]], bandwidth: Sequence[
         connect = result["connect"]["rtt_ms"]["median"]
         details = ["P99 {}".format(p99), "connect median {:.2f} ms".format(connect)]
         if "tcp" in flow:
-            counts = [flow["tcp"][side]["retransmissions"] for side in ("client", "server")]
-            details.append("retrans C/S={}/{}".format(*("n/a" if count is None else count for count in counts)))
+            counts = [retransmission_text(flow["tcp"][side]["retransmissions"],
+                                          flow["tcp"][side]["retransmission_percent"])
+                      for side in ("client", "server")]
+            details.append("retrans C/S={}/{}".format(*counts))
             details.append("{} reconnect(s)".format(flow["reconnects"]))
         print("{}  {}{}".format(title, " | ".join(details), "  " + chart if chart else ""))
     for result in bandwidth:
@@ -1202,7 +1320,16 @@ def print_client_summary(results: Sequence[Dict[str, Any]], bandwidth: Sequence[
                     if loss is not None and jitter is not None:
                         value += " · {:.2f}% loss · {:.3f} ms jitter".format(loss, jitter)
                 elif stage.get("sender_retransmissions") is not None:
-                    value += " · {} retrans".format(stage["sender_retransmissions"])
+                    value += " · {} retrans".format(retransmission_text(stage["sender_retransmissions"], None))
+                loaded = stage.get("load_rtt", {})
+                if loaded.get("rtt_ms"):
+                    stats = loaded["rtt_ms"]
+                    changes = loaded["increase_percent"]
+                    value += " · load RTT M/P95/P99 " + "/".join("{:.2f}".format(stats[key]) for key in LOAD_PERCENTILES) + " ms"
+                    value += " · vs idle " + "/".join("{:+.1f}%".format(changes[key]) if changes[key] is not None else "n/a"
+                                                       for key in LOAD_PERCENTILES)
+                else:
+                    value += " · load RTT n/a"
                 entries.append("{} {}".format(stage["direction"], value))
             print("  {} | {}".format(label, " | ".join(entries)))
     for failure in failures:
@@ -1268,17 +1395,37 @@ def run_client(args: argparse.Namespace) -> int:
     failures = [failure for _, failed, _ in batches for failure in failed]
     bandwidth = []
     if executable is not None:
+        targets = [(host, family, sockaddr) for host, (_, _, batch_targets) in zip(args.clients, batches)
+                   for family, sockaddr in batch_targets]
+        baselines = {}
+        if args.profile == "speed":
+            if not args.json:
+                console("Checking idle echo RTT before bandwidth tests.")
+            payload = 32 if 32 in args.sizes else args.sizes[0]
+            for host, family, sockaddr in targets:
+                probes = measure_load_probes(family, sockaddr, payload, args, timeline_start,
+                                             cancelled, SPEED_BASELINE_SECONDS)
+                if probes["samples_ms"]:
+                    baselines[host, family_name(family), str(sockaddr[0])] = {
+                        "payload_bytes": payload, "rtt_ms": summarize(probes["samples_ms"]),
+                    }
+        else:
+            for result in results:
+                stats = result["flow"]["rtt_ms"]
+                key = result["requested_host"], result["family"], result["resolved_address"]
+                if stats and (key not in baselines or result["payload_bytes"] == 32):
+                    baselines[key] = {"payload_bytes": result["payload_bytes"], "rtt_ms": stats}
         if not args.json:
             console("Starting bandwidth tests (one direction and target at a time).")
-        for host, (_, _, targets) in zip(args.clients, batches):
-            for family, sockaddr in targets:
-                try:
-                    result, failed = run_speed(executable, host, family, sockaddr, args, timeline_start, console)
-                except OSError as exc:
-                    failures.append("{}: {}".format(host, exc))
-                    continue
-                bandwidth.append(result)
-                failures.extend(failed)
+        for host, family, sockaddr in targets:
+            baseline = baselines.get((host, family_name(family), str(sockaddr[0])))
+            try:
+                result, failed = run_speed(executable, host, family, sockaddr, args, timeline_start, console, baseline)
+            except OSError as exc:
+                failures.append("{}: {}".format(host, exc))
+                continue
+            bandwidth.append(result)
+            failures.extend(failed)
     document = {"tool": "pingflow", "version": VERSION, "results": results, "failures": failures}
     if executable is not None:
         document.update(mode=args.profile, bandwidth=bandwidth)
@@ -1302,6 +1449,8 @@ def run_client(args: argparse.Namespace) -> int:
             for result in bandwidth:
                 for stage in result["stages"]:
                     stage.pop("iperf3", None)
+                    if stage.get("load_rtt"):
+                        stage["load_rtt"].pop("samples", None)
         print(json.dumps(document, indent=2, sort_keys=True))
     return 0 if has_measurements and not failures else 1
 
@@ -1325,10 +1474,14 @@ def write_artifact(path: str, writer: Callable[[TextIO], None]) -> None:
 
 
 SAMPLE_COLUMNS = ("sample", "started_s", "ended_s", "rtt_ms", "outcome", "connection", "reconnect")
-TCP_SAMPLE_COLUMNS = ("retransmissions", "srtt_ms", "cwnd_bytes")
+TCP_SAMPLE_COLUMNS = ("retransmissions", "segments_sent", "retransmission_percent", "srtt_ms", "cwnd_bytes")
 BANDWIDTH_COLUMNS = ("transport", "streams", "direction", "requested_seconds", "target_rate_bps",
                      "receiver_bps", "sender_bps", "sender_retransmissions", "receiver_packets",
                      "lost_packets", "loss_percent", "jitter_ms")
+LOAD_RTT_GROUPS = ("baseline_rtt_ms", "rtt_ms", "increase_ms", "increase_percent")
+LOAD_RTT_COLUMNS = ("load_attempted_samples", "load_completed_samples") + tuple(
+    "load_{}_{}".format(group, key) for group in LOAD_RTT_GROUPS for key in LOAD_PERCENTILES
+)
 
 
 def csv_label(result: Dict[str, Any]) -> str:
@@ -1343,7 +1496,7 @@ def write_samples_csv(file: TextIO, document: Dict[str, Any]) -> None:
     tcp_columns = tuple(side + "_" + key for side in ("client", "server") for key in TCP_SAMPLE_COLUMNS)
     extra = ("telemetry_error", "server_observed_from_s", "server_observed_to_s")
     writer = csv.writer(file)
-    writer.writerow(header + SAMPLE_COLUMNS + tcp_columns + extra + BANDWIDTH_COLUMNS)
+    writer.writerow(header + SAMPLE_COLUMNS + tcp_columns + extra + BANDWIDTH_COLUMNS + LOAD_RTT_COLUMNS)
     for index, result in enumerate(document["results"], 1):
         case = (index, document["started_at"], csv_label(result), result["target"], result["family"],
                 result["payload_bytes"], result["timeline_offset_s"])
@@ -1356,15 +1509,18 @@ def write_samples_csv(file: TextIO, document: Dict[str, Any]) -> None:
                     case + (phase,) + tuple(sample.get(key) for key in SAMPLE_COLUMNS)
                     + tuple(tcp.get(side, {}).get(key) for side in ("client", "server") for key in TCP_SAMPLE_COLUMNS)
                     + tuple(sample.get(key) for key in extra)
-                    + (None,) * len(BANDWIDTH_COLUMNS)
+                    + (None,) * (len(BANDWIDTH_COLUMNS) + len(LOAD_RTT_COLUMNS))
                 )
     for index, result in enumerate(document.get("bandwidth", []), len(document["results"]) + 1):
         case = (index, document["started_at"], csv_label(result), result["target"], result["family"], None, None)
         for number, stage in enumerate(result["stages"], 1):
+            load = stage.get("load_rtt", {})
             writer.writerow(
                 case + ("bandwidth", number, stage["started_s"], stage["ended_s"], None, stage["status"], None, None)
                 + (None,) * (len(tcp_columns) + len(extra))
                 + tuple(stage.get(key) for key in BANDWIDTH_COLUMNS)
+                + (load.get("attempted_samples"), load.get("completed_samples"))
+                + tuple((load.get(kind) or {}).get(key) for kind in LOAD_RTT_GROUPS for key in LOAD_PERCENTILES)
             )
 
 
@@ -1385,7 +1541,7 @@ REPORT_COLORS = ("#006c66", "#3d51aa", "#8f3974", "#78520e", "#3f742c", "#62409d
 
 
 def retransmissions(sample: Dict[str, Any]) -> int:
-    tcp = sample.get("tcp", {})
+    tcp = sample.get("tcp") or {}
     return sum(tcp.get(side, {}).get("retransmissions") or 0 for side in ("client", "server"))
 
 
@@ -1415,31 +1571,92 @@ def chart_samples(samples: Sequence[Dict[str, Any]], limit: int) -> Sequence[Dic
     return selected
 
 
-def build_report_data(documents: Sequence[Dict[str, Any]], anonymous: bool = False) -> Dict[str, Any]:
+def report_address(result: Dict[str, Any]) -> str:
+    address = result.get("resolved_address")
+    if not address:
+        endpoint = result["target"]
+        address = endpoint[1:endpoint.index("]")] if endpoint.startswith("[") else endpoint.rsplit(":", 1)[0]
+    return address
+
+
+def mask_report_address(address: str) -> Optional[str]:
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv4Address) or ip.ipv4_mapped is not None:
+        ipv4 = ip if isinstance(ip, ipaddress.IPv4Address) else ip.ipv4_mapped
+        return ".".join(str(ipv4).split(".")[:2] + ["*", "*"])
+    prefix = [format(int(part, 16), "x") for part in ip.exploded.split(":")[:2]]
+    return ":".join(prefix + ["*"] * 6)
+
+
+def report_family(result: Dict[str, Any]) -> str:
+    family = result["family"]
+    if family not in ("IPv4", "IPv6"):
+        raise ValueError("unknown IP family")
+    return family
+
+
+def report_tcp(tcp: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not tcp:
+        return None
+    fields = TCP_SAMPLE_COLUMNS + ("observed_samples", "rate_observed_samples")
+    return {side: {key: iperf_metric(tcp.get(side, {}), key) for key in fields}
+            for side in ("client", "server")}
+
+
+def report_load(load: Dict[str, Any]) -> Dict[str, Any]:
+    result = {key: iperf_metric(load, key) for key in ("payload_bytes", "attempted_samples", "completed_samples")}
+    for group in LOAD_RTT_GROUPS:
+        values = load.get(group)
+        if values is not None:
+            result[group] = {}
+            for key in LOAD_PERCENTILES:
+                value = values.get(key)
+                result[group][key] = value if type(value) in (int, float) and math.isfinite(value) else None
+    return result
+
+
+def build_report_data(documents: Sequence[Dict[str, Any]], compact: bool = False) -> Dict[str, Any]:
     series = []
     bandwidth = []
     failures = []
     names: Dict[Any, int] = {}
+    prefixes: Dict[str, Dict[str, int]] = {}
 
     def report_name(result: Dict[str, Any], doc_index: int) -> str:
-        if anonymous:
-            key = (doc_index, result["requested_host"])
-            return "Target {}".format(names.setdefault(key, len(names) + 1))
-        return result.get("label", result["target"])
+        host = result["requested_host"]
+        address = report_address(result)
+        masked = mask_report_address(address)
+        if masked:
+            endpoints = prefixes.setdefault(masked, {})
+            index = endpoints.setdefault(address, len(endpoints) + 1)
+            if index > 1:
+                masked = "{} ({})".format(masked, index)
+        else:
+            key = (doc_index, host)
+            masked = "Target {}".format(names.setdefault(key, len(names) + 1))
+        label = result.get("label", "")
+        suffix = " / " + host
+        if label.endswith(suffix):
+            label = label[:-len(suffix)]
+        if label and all(character.isalnum() or character in " _-" for character in label):
+            return "{} · {}".format(label, masked)
+        return masked
 
     for doc_index, document in enumerate(documents):
         try:
             if not isinstance(document["failures"], list):
                 raise ValueError("failures must be an array")
-            if anonymous:
-                if document["failures"]:
-                    failures.append("{} test case(s) failed".format(len(document["failures"])))
-            else:
-                failures.extend(document["failures"])
+            if document["failures"]:
+                failures.append("{} test case(s) failed".format(len(document["failures"])))
             for result in document["results"]:
                 flow = result["flow"]
                 base = report_name(result, doc_index)
-                label = "{} / {} / {} B".format(base, result["family"], result["payload_bytes"])
+                family = report_family(result)
+                payload = iperf_metric(result, "payload_bytes")
+                label = "{} / {} / {} B".format(base, family, payload)
                 stats = flow["rtt_ms"] or {}
                 samples = flow["samples"]
                 if not isinstance(samples, list):
@@ -1455,25 +1672,27 @@ def build_report_data(documents: Sequence[Dict[str, Any]], anonymous: bool = Fal
                     if rtt is not None and (not isinstance(rtt, (int, float)) or not math.isfinite(rtt) or rtt < 0):
                         raise ValueError("sample RTT must be a nonnegative number or null")
                     previous = ended
-                selected = chart_samples(samples, 900 if anonymous else 5000)
+                selected = chart_samples(samples, 900 if compact else 5000)
                 shifted = []
                 for sample in selected:
-                    if anonymous:
-                        # The sharing path only accepts the fields produced by the live client.
-                        sample = {key: sample[key] for key in SAMPLE_COLUMNS + ("tcp", "telemetry_error") if key in sample}
-                    point = dict(sample)
+                    point = {key: iperf_metric(sample, key) for key in
+                             ("rtt_ms", "connection", "started_s", "ended_s", "server_observed_from_s", "server_observed_to_s")}
+                    point.update(tcp=report_tcp(sample.get("tcp")), reconnect=sample.get("reconnect") is True,
+                                 telemetry_error=sample.get("telemetry_error") is True,
+                                 outcome=sample.get("outcome") if sample.get("outcome") in ("success", "timeout", "error") else "error")
                     for key in ("started_s", "ended_s", "server_observed_from_s", "server_observed_to_s"):
                         if point.get(key) is not None:
                             point[key] += offset
                     shifted.append(point)
                 series.append({
                     "label": label,
-                    "legend": "{} B {} {}".format(result["payload_bytes"], result["family"], base),
-                    "description": "{} samples".format(result["completed_samples"]),
-                    "p99": stats.get("p99"), "median": stats.get("median"),
-                    "connect": result["connect"]["rtt_ms"]["median"],
-                    "reconnects": flow["reconnects"], "tcp": flow.get("tcp"),
-                    "attempted": result["attempted_samples"], "duration": offset + result["elapsed_seconds"],
+                    "family": family,
+                    "legend": "{} B {} {}".format(payload, family, base),
+                    "description": "{} samples".format(iperf_metric(result, "completed_samples")),
+                    "p99": iperf_metric(stats, "p99"), "median": iperf_metric(stats, "median"),
+                    "connect": iperf_metric(result["connect"]["rtt_ms"], "median"),
+                    "reconnects": iperf_metric(flow, "reconnects"), "tcp": report_tcp(flow.get("tcp")),
+                    "attempted": iperf_metric(result, "attempted_samples"), "duration": offset + result["elapsed_seconds"],
                     "samples": shifted, "decimated": len(selected) < len(samples),
                     "color": REPORT_COLORS[len(series) % len(REPORT_COLORS)],
                 })
@@ -1485,32 +1704,42 @@ def build_report_data(documents: Sequence[Dict[str, Any]], anonymous: bool = Fal
                     for direction in SPEED_DIRECTIONS:
                         stage = by_case.get((transport, streams, direction), {})
                         group[direction] = {key: iperf_metric(stage, key) for key in BANDWIDTH_COLUMNS[4:]}
-                        group[direction]["status"] = stage.get("status")
+                        status = stage.get("status")
+                        group[direction]["status"] = status if status in ("ok", "error", "skipped") else None
+                        group[direction]["load_rtt"] = report_load(stage.get("load_rtt", {}))
                     groups.append(group)
-                bandwidth.append({"label": "{} / {}".format(report_name(result, doc_index), result["family"]),
-                                  "groups": groups})
+                family = report_family(result)
+                bandwidth.append({"label": "{} / {}".format(report_name(result, doc_index), family),
+                                  "family": family, "groups": groups})
         except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as exc:
             raise PingFlowError("invalid report data in {}: {}".format(document.get("source", "this run"), exc)) from exc
-    return {"series": series, "bandwidth": bandwidth, "failures": failures, "anonymous": anonymous}
+    return {"series": series, "bandwidth": bandwidth, "failures": failures}
 
 
-def render_html(report: Dict[str, Any]) -> str:
+def render_html(report: Dict[str, Any], share: bool = False) -> str:
     try:
         data = json.dumps(report, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
     except ValueError as exc:
         raise PingFlowError("the report contains non-finite data") from exc
-    return REPORT_HTML.replace("<!-- data -->", data)
+    previews = []
+    if share:
+        for family in ("IPv4", "IPv6"):
+            section = {key: [item for item in report[key] if item["family"] == family]
+                       for key in ("series", "bandwidth")}
+            if any(section.values()):
+                previews.append('<template id="preview-{}">{}</template>'.format(family.lower(), render_svg(section)))
+    return REPORT_HTML.replace("<!-- previews -->", "\n".join(previews)).replace("<!-- data -->", data)
 
 
 def render_svg(report: Dict[str, Any]) -> str:
     series = report["series"]
     bandwidth = report["bandwidth"]
     width, left, right = 1040, 68, 1016
-    top = 92 + ((len(series) + 2) // 3) * 21
+    top = 92 + ((len(series) + 2) // 3) * 34
     bottom = top + 280
     event_top = bottom + 50
     quality_end = event_top + len(series) * 15 + 30 if series or not bandwidth else 52
-    height = quality_end + (54 + 190 * len(bandwidth) if bandwidth else 0)
+    height = quality_end + (54 + 310 * len(bandwidth) if bandwidth else 0)
     paper, ink, grid, red = "#f8fbfa", "#172525", "#c4d2cd", "#b03023"
     svg = ElementTree.Element("svg", {"xmlns": "http://www.w3.org/2000/svg", "width": str(width),
                                      "height": str(height), "viewBox": "0 0 {} {}".format(width, height)})
@@ -1546,10 +1775,10 @@ def render_svg(report: Dict[str, Any]) -> str:
         maximum_bps = max((group[direction]["receiver_bps"] or 0 for target in bandwidth
                            for group in target["groups"] for direction in SPEED_DIRECTIONS), default=0) or 1
         for index, target in enumerate(bandwidth):
-            row = quality_end + 66 + index * 190
+            row = quality_end + 66 + index * 310
             label(target["label"][:102], left, row, font_weight="bold")
             for group in target["groups"]:
-                row += 42
+                row += 77
                 label(group["label"], left, row)
                 for column, (direction, color) in enumerate(zip(SPEED_DIRECTIONS, REPORT_COLORS)):
                     stage = group[direction]
@@ -1563,8 +1792,20 @@ def render_svg(report: Dict[str, Any]) -> str:
                         loss = "{:.2f}%".format(stage["loss_percent"]) if stage["loss_percent"] is not None else "n/a"
                         jitter = "{:.3f} ms".format(stage["jitter_ms"]) if stage["jitter_ms"] is not None else "n/a"
                         label("Loss {} · jitter {}".format(loss, jitter), base_x, row + 17)
-                    elif stage["sender_retransmissions"] is not None:
-                        label("{} retransmissions".format(stage["sender_retransmissions"]), base_x, row + 17)
+                    else:
+                        count = retransmission_text(stage["sender_retransmissions"], None)
+                        label("Sender retransmissions {}".format(count), base_x, row + 17)
+                    load = stage["load_rtt"]
+                    if load.get("rtt_ms"):
+                        delays = " / ".join("{:.3g}".format(value) if value is not None else "n/a"
+                                            for value in (load["rtt_ms"][key] for key in LOAD_PERCENTILES))
+                        changes = " / ".join("{:+.3g}%".format(value) if value is not None else "n/a"
+                                             for value in ((load.get("increase_percent") or {}).get(key)
+                                                           for key in LOAD_PERCENTILES))
+                        label("Load RTT M/P95/P99 {} ms".format(delays), base_x, row + 34)
+                        label("vs idle {}".format(changes), base_x, row + 51)
+                    else:
+                        label("Load RTT n/a", base_x, row + 34)
     if not series and bandwidth:
         return ElementTree.tostring(svg, encoding="unicode") + "\n"
     label("Request/response RTT (ms)", left, top - 12)
@@ -1581,12 +1822,16 @@ def render_svg(report: Dict[str, Any]) -> str:
         label("Observed retransmissions", left, event_top - 10)
     for index, item in enumerate(series):
         color = item["color"]
-        legend_x, legend_y = left + index % 3 * 318, 66 + index // 3 * 21
+        legend_x, legend_y = left + index % 3 * 318, 66 + index // 3 * 34
         line(legend_x, legend_y - 4, legend_x + 12, legend_y - 4, color)
         name = item["legend"]
         p99 = "{:.3g} ms P99".format(item["p99"]) if item["p99"] is not None else "P99 n/a"
         legend = label("{} · {}".format(name if len(name) <= 28 else name[:27] + "…", p99), legend_x + 16, legend_y)
         ElementTree.SubElement(legend, "title").text = name
+        tcp = item["tcp"] or {}
+        counts = [retransmission_text(stats.get("retransmissions"), stats.get("retransmission_percent"))
+                  for stats in (tcp.get("client", {}), tcp.get("server", {}))]
+        label("Retrans C/S {}".format(" / ".join(counts)), legend_x + 16, legend_y + 14)
         lane = event_top + index * 15
         line(left - 10, lane, left - 4, lane, color)
         line(left, lane, right, lane)
@@ -1639,7 +1884,7 @@ def upload_origin(url: str) -> Tuple[str, str, int]:
 
 
 def confirm_upload(url: str) -> bool:
-    prompt = "\nShare to {} with target addresses and labels removed.\nUpload shareable report? [y/N] ".format(urlsplit(url).netloc)
+    prompt = "\nShare to {} with target IP addresses masked.\nUpload shareable report? [y/N] ".format(urlsplit(url).netloc)
     try:
         # Download-and-run launchers use stdin to load the Python program.
         with open("/dev/tty", "r+b", buffering=0) as terminal:
@@ -1673,7 +1918,7 @@ def offer_upload(url: str, document: Dict[str, Any]) -> None:
     if not confirm_upload(url):
         return
     try:
-        body = render_html(build_report_data([document], anonymous=True)).encode("utf-8")
+        body = render_html(build_report_data([document], compact=True), share=True).encode("utf-8")
         link = upload_report(url, body, os.environ.get("PINGFLOW_UPLOAD_TOKEN"))
     except PingFlowError as exc:
         print("Share unavailable: {}".format(exc), file=sys.stderr)
@@ -1728,11 +1973,22 @@ REPORT_HTML = r'''<!doctype html>
   .speed-track { height: 7px; background: #e6eeeb; margin: 4px 0; }
   .speed-bar { height: 100%; background: #006c66; }
   .speed-bar.download { background: #3d51aa; }
+  .load-rtt { border-collapse: collapse; text-align: right; font-size: 12px; margin-top: 5px; }
+  .load-rtt caption { text-align: left; font-weight: 600; }
+  .load-rtt th, .load-rtt td { padding-right: min(2vw, 9px); }
+  .load-rtt th[scope=row] { text-align: left; }
   #failures { margin-top: 12px; color: #8e3025; overflow-wrap: anywhere; }
+  #nodeseek-share { margin: 12px 0; }
+  #nodeseek-text { display: block; width: 100%; min-height: 9em; margin-top: 8px; }
 </style>
 <main>
   <h1>PingFlow TCP <span>— Comparison</span></h1>
   <p id="timeline-note">Persistent request/response RTT, aligned by elapsed time since the start of each test run.</p>
+  <div id="nodeseek-share" hidden>
+    <button id="nodeseek-copy" type="button">复制为 NodeSeek 格式</button>
+    <span id="nodeseek-status" role="status"></span>
+    <textarea id="nodeseek-text" aria-label="NodeSeek Markdown" readonly hidden></textarea>
+  </div>
   <div id="series" class="series"></div>
   <section class="panel" id="quality-panel" aria-labelledby="timeline">
     <div class="toolbar">
@@ -1754,6 +2010,7 @@ REPORT_HTML = r'''<!doctype html>
   </section>
   <ul id="failures" hidden></ul>
 </main>
+<!-- previews -->
 <script id="data" type="application/json"><!-- data --></script>
 <script>
 "use strict";
@@ -1765,6 +2022,7 @@ const position = document.getElementById("position");
 const paper = "#f8fbfa", ink = "#172525", grid = "#c4d2cd", red = "#b03023";
 const ns = "http://www.w3.org/2000/svg";
 const display = (value, unit = "") => value == null ? "n/a" : `${value.toLocaleString(undefined, {maximumFractionDigits: 3})}${unit}`;
+const retransmission = (count, rate) => `${display(count)} (${display(rate, "%")})`;
 const total = data.series.reduce((maximum, item) => Math.max(maximum, item.duration), 0) || 1;
 let lo, hi, left, right, cursor, guide;
 const visible = () => data.series.filter(item => item.enabled);
@@ -1780,12 +2038,39 @@ function tag(parent, name, text, attributes = {}) {
 }
 
 const timelineNote = document.getElementById("timeline-note");
+const nodeSeekShare = document.getElementById("nodeseek-share");
+const families = ["IPv4", "IPv6"].filter(family => document.getElementById("preview-" + family.toLowerCase()));
+if (nodeSeekShare.dataset.hosted === "true" && families.length) {
+  nodeSeekShare.hidden = false;
+  document.getElementById("nodeseek-copy").addEventListener("click", async () => {
+    const reportUrl = new URL(location.href);
+    reportUrl.search = reportUrl.hash = "";
+    const tabs = families.map(family => {
+      const svg = `${reportUrl.href}/${family.toLowerCase()}.svg`;
+      return `::: tab-item ${family}\n![PingFlow TCP ${family} 测评](${svg})\n:::`;
+    });
+    const text = document.getElementById("nodeseek-text");
+    const status = document.getElementById("nodeseek-status");
+    text.value = `:::: tabs\n${tabs.join("\n\n")}\n::::\n\n报告链接：${reportUrl.href}`;
+    text.hidden = false;
+    text.focus();
+    text.select();
+    let copied = document.execCommand("copy");
+    if (!copied) {
+      try {
+        await navigator.clipboard.writeText(text.value);
+        copied = true;
+      } catch {}
+    }
+    status.textContent = copied ? "已复制，可粘贴到 NodeSeek。" : "请复制下面的 Markdown。";
+  });
+}
 const speedOnly = data.bandwidth.length !== 0 && data.series.length === 0;
 if (speedOnly) {
   for (const id of ["series", "quality-panel", "quality-notes"]) document.getElementById(id).hidden = true;
   timelineNote.textContent = "Upload and download are measured separately.";
 }
-if (data.anonymous) timelineNote.textContent += " Target names are hidden.";
+timelineNote.textContent += " Target IP addresses are masked.";
 if (data.series.some(item => item.decimated)) timelineNote.textContent += " Dense series are condensed for display.";
 
 for (const item of data.series) {
@@ -1802,10 +2087,29 @@ for (const item of data.series) {
     const stats = item.tcp?.[side];
     if (stats?.retransmissions == null) return `${side} n/a`;
     const partial = stats.observed_samples < item.attempted ? ` (${stats.observed_samples}/${item.attempted})` : "";
-    return `${side} ${stats.retransmissions}${partial}`;
+    return `${side} ${retransmission(stats.retransmissions, stats.retransmission_percent)}${partial}`;
   });
   tag(card, "p", `Retransmissions · ${sides.join(" / ")}`);
   checkbox.addEventListener("change", () => { item.enabled = checkbox.checked; draw(); });
+}
+function showLoadRtt(cell, load) {
+  if (!load.rtt_ms) {
+    tag(cell, "p", "Load RTT n/a");
+    return;
+  }
+  const table = tag(cell, "table", null, {class: "load-rtt"});
+  tag(table, "caption", `Load RTT · ${load.completed_samples}/${load.attempted_samples} samples`);
+  const header = tag(tag(table, "thead"), "tr");
+  for (const name of ["Percentile", "RTT", "vs idle"]) tag(header, "th", name, {scope: "col"});
+  const body = tag(table, "tbody");
+  for (const [key, name] of [["median", "Median"], ["p95", "P95"], ["p99", "P99"]]) {
+    const row = tag(body, "tr");
+    tag(row, "th", name, {scope: "row"});
+    tag(row, "td", display(load.rtt_ms[key], " ms"));
+    const change = load.increase_percent?.[key];
+    tag(row, "td", `${change > 0 ? "+" : ""}${display(change, "%")}`,
+        {title: `Idle ${display(load.baseline_rtt_ms?.[key], " ms")} · Change ${display(load.increase_ms?.[key], " ms")}`});
+  }
 }
 if (data.bandwidth.length) {
   document.getElementById("bandwidth").hidden = false;
@@ -1832,8 +2136,9 @@ if (data.bandwidth.length) {
           tag(cell, "p", `Loss ${display(reading.loss_percent, "%")} · Jitter ${display(reading.jitter_ms, " ms")}`);
           if (reading.target_rate_bps != null) tag(cell, "p", `Target ${display(reading.target_rate_bps / 1e6, " Mbps")}`);
         } else {
-          tag(cell, "p", `Sender retransmissions ${display(reading.sender_retransmissions)}`);
+          tag(cell, "p", `Sender retransmissions ${retransmission(reading.sender_retransmissions, null)}`);
         }
+        showLoadRtt(cell, reading.load_rtt);
       }
     }
   }
@@ -1968,7 +2273,7 @@ function inspect(time) {
     if (next > first && cursor - item.samples[next - 1].ended_s < Math.abs(sample.ended_s - cursor)) sample = item.samples[next - 1];
     const side = name => {
       const tcp = sample.tcp?.[name];
-      return `${name}: ${display(tcp?.retransmissions)} retrans. · SRTT ${display(tcp?.srtt_ms, " ms")} · CWND ${display(tcp?.cwnd_bytes, " B")}`;
+      return `${name}: ${retransmission(tcp?.retransmissions, tcp?.retransmission_percent)} retrans. · SRTT ${display(tcp?.srtt_ms, " ms")} · CWND ${display(tcp?.cwnd_bytes, " B")}`;
     };
     const result = sample.rtt_ms == null ? sample.outcome : display(sample.rtt_ms, " ms");
     const details = sample.tcp ? ` | ${side("client")} | ${side("server")}` : "";
@@ -2035,7 +2340,7 @@ def build_parser() -> argparse.ArgumentParser:
     profile.add_argument("--full", action="store_const", const="full", dest="profile",
                          help="measure connection quality then bandwidth, or start both server listeners")
     profile.add_argument("--speed", action="store_const", const="speed", dest="profile",
-                         help="measure bandwidth only, or start an iperf3 listener")
+                         help="measure bandwidth and optional load RTT, or start an iperf3 listener")
     parser.set_defaults(profile="quality")
 
     family = parser.add_mutually_exclusive_group()
@@ -2199,7 +2504,7 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error("--iperf-bind requires --server with --full or --speed")
     if args.client is not None and args.profile == "speed":
         if args.count is not None:
-            parser.error("--count measures echo samples, which are not part of --speed")
+            parser.error("use --speed-time with --speed and --count with connection-quality tests")
         if args.duration is not None:
             if args.speed_time is not None or not args.duration.is_integer():
                 parser.error("with --speed, use one whole-second value via --time or --speed-time")

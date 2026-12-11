@@ -122,7 +122,7 @@ PingFlow is complementary to iPerf3 and is not affiliated with the ESnet iPerf p
 - IPv4 and IPv6 support, including dual-stack server operation.
 - Configurable payload, duration, count, timeout and pacing. The client defaults to 32 B and 1300 B.
 - One-second average/max progress reports; optional raw sample output.
-- Opt-in TCP retransmissions, SRTT, congestion window and reconnect counts.
+- TCP retransmission counts and rates, SRTT, congestion window and reconnect counts.
 - Terminal RTT chart, raw JSON/CSV, and standalone HTML comparison with SVG export.
 - Optional TCP and UDP bandwidth measurements using a locally installed `iperf3`.
 - Single Python executable, standard library only; TCP_NODELAY enabled by default.
@@ -169,7 +169,7 @@ pingflow -c 203.0.113.10,203.0.113.20,2001:db8::10
 
 Targets run concurrently, up to eight at a time. Each address uses a single set of TCP connect probes, then tests 32 B and 1300 B sequentially with 20 seconds per payload. The terminal shows live peak RTT and retransmissions. The client saves `report.html`, `chart.svg`, `samples.json`, and `samples.csv` in a timestamped folder under `pingflow-reports/`. Failed targets are shown alongside results from reachable targets. All series use the same elapsed-time origin. The HTML supports zoom, selection, sample inspection and SVG download. Dense series retain representative points for display and the raw exports keep every recorded attempt.
 
-The server snapshot adds a serial round trip after each echo, outside the measured RTT. Server deltas span adjacent snapshots and may include control traffic between echoes. A missing snapshot is shown as `n/a` or an empty value. A new client can fall back to the v1 echo protocol with client-side metrics. Raw files include endpoint addresses.
+The server snapshot adds a serial round trip after each echo, outside the measured RTT. Server deltas span adjacent snapshots and may include control traffic between echoes. For each endpoint, the retransmission rate is the kernel retransmission count divided by all outgoing TCP segments observed in the same windows, including ACKs. A missing counter or zero denominator leaves the rate unavailable. A new client falls back to v2 for server retransmission counts or to v1 for client-side metrics. Raw files include endpoint addresses.
 
 Use `-S` or `--sizes` to select payloads. Use `--no-tcp-info`, `--no-chart` or `--no-report` to turn off individual defaults. `--output-dir` sets the root folder. `-J` keeps stdout machine-readable and writes no default files unless `--output-dir` is set. `-J --raw` includes samples in stdout. Use `--html`, `--svg`, `--json-file` or `--csv` to choose exact paths. To compare saved runs, use `pingflow --report a.json b.json --html comparison.html --svg comparison.svg`.
 
@@ -181,15 +181,21 @@ Install [iperf3](https://software.es.net/iperf/) on both endpoints for the bandw
 | --- | --- | --- |
 | `pingflow -c VPS_IP` | TCP connect and persistent 32 B / 1300 B echoes | About 40 s plus setup |
 | `pingflow -c VPS_IP --full` | Connection quality followed by bandwidth | About 100 s plus setup |
-| `pingflow -c VPS_IP --speed` | Bandwidth only | About 60 s plus setup |
+| `pingflow -c VPS_IP --speed` | Bandwidth with optional load RTT | About 60 s plus setup and a short idle check |
 
-Bandwidth runs TCP with one stream, TCP with eight streams, and UDP with one stream. Upload and download are separate 10-second stages. All baseline tests finish before the bandwidth phase. Bandwidth stages run one target and direction at a time so the tests do not compete for the client's link. The default UDP target in each direction is 80% of its measured eight-stream TCP receive rate, with single-stream TCP as a fallback. If neither TCP rate is available, UDP in that direction is skipped unless you set a rate explicitly.
+Bandwidth runs TCP with one stream, TCP with eight streams, and UDP with one stream. Upload and download are separate 10-second stages. All baseline tests finish before the bandwidth phase. Bandwidth stages run one target and direction at a time so the tests do not compete for the client's link. Each stage also measures echo RTT on a separate connection with a 100 ms pause between requests. Only probes wholly within the estimated traffic window count toward its median, P95 and P99. Each percentile shows its change from the corresponding idle baseline. `--full` uses the matching quality run and prefers 32 B. `--speed` tries a two-second paced idle baseline. Start the server with `-s --full` to provide echo and bandwidth listeners. A standalone iperf3 server still returns bandwidth results, with load RTT unavailable.
 
-You can append `--full` or `--speed` to the server and client one-line commands above. Use `--udp-rate 150M` for a manual rate in both directions, `--speed-time 5` for 5-second bandwidth stages, and `--iperf-port` to override 5201. In speed-only mode `-t` also sets each bandwidth stage's duration. The reports show receiver throughput, TCP sender retransmissions when available, and UDP jitter and loss from the receiver. Older iperf3 UDP summaries may provide loss and jitter without a separate receiver throughput value. Raw JSON includes the iperf3 results.
+The default UDP target in each direction is 80% of its measured eight-stream TCP receive rate, with single-stream TCP as a fallback. If neither TCP rate is available, UDP in that direction is skipped unless you set a rate explicitly.
+
+You can append `--full` or `--speed` to the server and client one-line commands above. Use `--udp-rate 150M` for a manual rate in both directions, `--speed-time 5` for 5-second bandwidth stages, and `--iperf-port` to override 5201. In speed-only mode `-t` also sets each bandwidth stage's duration. The reports show receiver throughput, TCP sender retransmission counts when available, and UDP jitter and loss from the receiver. The iperf3 sender summary lacks the TCP segment count needed to calculate a retransmission rate. Older iperf3 UDP summaries may provide loss and jitter without a separate receiver throughput value. Raw JSON includes iperf3 output and the individual load echo samples.
 
 ### Share an online report
 
-Configure `PINGFLOW_UPLOAD_URL` or pass `--upload-url URL`. An interactive client asks `Upload shareable report? [y/N]` after saving its outputs. Only an explicit yes sends a standalone HTML report. The shared copy uses generic target names and excludes endpoint addresses, custom labels, failure details and raw files. Anyone with the link can open it. `--no-upload` disables the prompt. A self-hosted [Cloudflare Worker and R2 configuration](sharing/cloudflare/README.md) is included.
+HTML and SVG reports mask addresses on the client, for example `203.0.*.*` or `2001:db8:*:*:*:*:*:*`. A custom label using letters, digits, spaces, underscores or hyphens can appear next to the masked address. Full endpoint addresses and failure details can remain in local raw files.
+
+Configure `PINGFLOW_UPLOAD_URL` or pass `--upload-url URL`. An interactive client asks `Upload shareable report? [y/N]` after saving its outputs. Only an explicit yes sends a standalone HTML copy with the same masking. Anyone with the link can open it. `--no-upload` disables the prompt. A self-hosted [Cloudflare Worker and R2 configuration](sharing/cloudflare/README.md) is included.
+
+On the hosted report, choose **复制为 NodeSeek 格式** and paste into the NodeSeek post editor. The Markdown embeds a chart in a tab for each available IP family and links to the full report. For a combined report, use a hostname with IPv4 and IPv6 and add `--both`, or supply both addresses in one `-c` run.
 
 ## Measurement methodology and limitations
 

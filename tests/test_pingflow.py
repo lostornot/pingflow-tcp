@@ -206,7 +206,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
             run = doc["results"][0]
             self.assertEqual(run["label"], label)
             flow = run["flow"]
-            self.assertEqual(flow["tcp"]["server_protocol"], 2)
+            self.assertEqual(flow["tcp"]["server_protocol"], 3)
             self.assertEqual(flow["reconnects"], 0)
             self.assertEqual(len(flow["samples"]), 4)
             for sample in flow["samples"]:
@@ -217,6 +217,8 @@ class PingFlowIntegrationTests(unittest.TestCase):
                     for side in ("client", "server"):
                         self.assertGreaterEqual(sample["tcp"][side]["srtt_ms"], 0)
                         self.assertGreater(sample["tcp"][side]["cwnd_bytes"], 0)
+                        self.assertGreaterEqual(sample["tcp"][side]["segments_sent"], 1)
+                        self.assertEqual(sample["tcp"][side]["retransmission_percent"], 0)
             with open(csv_path, encoding="utf-8", newline="") as file:
                 rows = list(csv.DictReader(file))
             self.assertEqual([row["phase"] for row in rows], ["connect"] + ["flow"] * 4)
@@ -224,7 +226,8 @@ class PingFlowIntegrationTests(unittest.TestCase):
             with open(html, encoding="utf-8") as file:
                 report = file.read()
             self.assertNotIn(label, report)
-            self.assertIn("\\u003c/script", report)
+            self.assertNotIn("127.0.0.1", report)
+            self.assertIn("127.0.*.* / IPv4 / 32 B", report)
             self.assertIn("Download SVG", report)
             compare = os.path.join(directory, "compare.html")
             subprocess.run([sys.executable, PINGFLOW, "--report", raw, raw, "--html", compare], check=True, timeout=10)
@@ -261,12 +264,13 @@ class PingFlowIntegrationTests(unittest.TestCase):
         self.assertEqual(flow["reconnects"], 1)
         self.assertEqual(flow["tcp"]["telemetry_errors"], 1)
         self.assertEqual(flow["tcp"]["server"]["retransmissions"], 6)
+        self.assertIsNone(flow["tcp"]["server"]["retransmission_percent"])
         self.assertEqual(flow["tcp"]["server"]["observed_samples"], 3)
         rows = flow["samples"]
         self.assertEqual([row["tcp"]["server"]["retransmissions"] for row in rows], [2, None, 2, 2])
         self.assertEqual([row["reconnect"] for row in rows], [False, False, True, False])
 
-    def test_v2_client_falls_back_to_v1_echo(self):
+    def test_telemetry_client_falls_back_to_v1_echo(self):
         module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
         recv_exact = module["recv_exact"]
 
@@ -373,7 +377,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
             self.assertEqual([result["connect"]["reused"] for result in results], [False, True, False, True])
             for result in results:
                 self.assertEqual(result["completed_samples"], 5)
-                self.assertEqual(result["flow"]["tcp"]["server_protocol"], 2)
+                self.assertEqual(result["flow"]["tcp"]["server_protocol"], 3)
             starts = [result["timeline_offset_s"] for result in results[::2]]
             ends = [result["timeline_offset_s"] + result["elapsed_seconds"] for result in results[::2]]
             self.assertLess(max(starts), min(ends), "the 32 B runs must overlap")
@@ -384,7 +388,11 @@ class PingFlowIntegrationTests(unittest.TestCase):
             for item, result in zip(report["series"], results):
                 expected = result["timeline_offset_s"] + result["flow"]["samples"][0]["ended_s"]
                 self.assertAlmostEqual(item["samples"][0]["ended_s"], expected)
-            chart = ElementTree.parse(os.path.join(bundle, "chart.svg")).getroot()
+            with open(os.path.join(bundle, "chart.svg"), encoding="utf-8") as file:
+                svg = file.read()
+            self.assertNotIn("127.0.0.1", svg)
+            self.assertIn("127.0.*.*", svg)
+            chart = ElementTree.fromstring(svg)
             self.assertEqual(len(chart.findall("{http://www.w3.org/2000/svg}path")), 4)
             with open(os.path.join(bundle, "samples.csv"), encoding="utf-8", newline="") as file:
                 rows = list(csv.DictReader(file))
@@ -392,12 +400,18 @@ class PingFlowIntegrationTests(unittest.TestCase):
 
             module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
             results[0]["label"] = "private-host.example"
+            results[1]["label"] = "AS906 DMIT / 127.0.0.1"
             document["failures"] = ["cannot reach private-host.example at 127.0.0.1"]
-            share = module["render_html"](module["build_report_data"]([document], anonymous=True))
+            share = module["render_html"](module["build_report_data"]([document], compact=True), share=True)
             for private in ("private-host.example", "127.0.0.1", "[::1]", str(port) + " / IPv4"):
                 self.assertNotIn(private, share)
-            self.assertIn("Target 1 / IPv4 / 32 B", share)
-            self.assertIn("Target 2 / IPv6 / 1300 B", share)
+            self.assertIn("127.0.*.* / IPv4 / 32 B", share)
+            self.assertIn("AS906 DMIT", share)
+            self.assertIn("0:0:*:*:*:*:*:* / IPv6 / 1300 B", share)
+            for family, masked in (("ipv4", "127.0.*.*"), ("ipv6", "0:0:*:*:*:*:*:*")):
+                preview = share.split('<template id="preview-{}">'.format(family), 1)[1].split("</template>", 1)[0]
+                ElementTree.fromstring(preview)
+                self.assertIn(masked, preview)
 
     def test_time_mode_prints_interval_progress_and_compact_summary(self):
         port = unused_port(socket.AF_INET, "127.0.0.1")
@@ -531,26 +545,52 @@ class TCPInfoTests(unittest.TestCase):
     def test_linux_and_darwin_units_and_missing_counter(self):
         module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
         sock = Mock()
-        linux = bytearray(104)
+        linux = bytearray(140)
         struct.pack_into("=I", linux, 16, 1460)
         struct.pack_into("=I", linux, 68, 1200)
         struct.pack_into("=I", linux, 80, 10)
         struct.pack_into("=I", linux, 100, 3)
+        struct.pack_into("=I", linux, 136, 80)
         sock.getsockopt.return_value = linux
         with patch.object(sys, "platform", "linux"):
-            self.assertEqual(module["read_tcp_info"](sock), (3, 1200, 14600))
+            self.assertEqual(module["read_tcp_info"](sock), (3, 1200, 14600, 80))
+            sock.getsockopt.return_value = linux[:104]
+            self.assertEqual(module["read_tcp_info"](sock), (3, 1200, 14600, None))
         darwin = bytearray(112)
         struct.pack_into("=I", darwin, 24, 14600)
         struct.pack_into("=I", darwin, 44, 2)
+        struct.pack_into("=Q", darwin, 56, 80)
         struct.pack_into("=Q", darwin, 104, 3)
         with patch.object(sys, "platform", "darwin"):
             sock.getsockopt.return_value = darwin
-            self.assertEqual(module["read_tcp_info"](sock), (3, 2000, 14600))
+            self.assertEqual(module["read_tcp_info"](sock), (3, 2000, 14600, 80))
             sock.getsockopt.return_value = darwin[:104]
-            self.assertEqual(module["read_tcp_info"](sock), (None, 2000, 14600))
+            self.assertEqual(module["read_tcp_info"](sock), (None, 2000, 14600, 80))
+
+        delta = module["sample_tcp_info"]
+        info = module["TCPInfo"]
+        self.assertEqual(delta(info(4, 1200, 14600, 80), info(7, 1200, 14600, 100))["retransmission_percent"], 15.0)
+        self.assertIsNone(delta(info(4), info(7))["retransmission_percent"])
 
 
 class BandwidthTests(unittest.TestCase):
+    def test_load_rtt_uses_completed_echoes_inside_traffic_interval(self):
+        module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
+        samples = [{"started_s": start, "ended_s": end, "rtt_ms": ms}
+                   for start, end, ms in [(0, 1, 50), (1, 2, 8), (2, 3, None), (3, 4, 12), (4, 5, 50)]]
+        probes = {"timeline_offset_s": 1, "raw_samples": samples}
+        idle = {"payload_bytes": 32, "rtt_ms": {"median": 5, "p95": 10, "p99": 20}}
+        load = module["summarize_load_rtt"](probes, (12, 15), idle, 10, raw=True)
+        self.assertEqual((load["attempted_samples"], load["completed_samples"]), (3, 2))
+        self.assertEqual([point["started_s"] for point in load["samples"]], [2, 3, 4])
+        self.assertEqual(load["rtt_ms"]["median"], 10)
+        self.assertEqual(load["increase_ms"]["median"], 5)
+        self.assertEqual(load["increase_percent"]["median"], 100)
+        self.assertLess(load["increase_percent"]["p99"], 0)
+        no_window = module["summarize_load_rtt"](probes, (15, 12), idle, 10, raw=False)
+        self.assertIsNone(no_window["rtt_ms"])
+        self.assertNotIn("samples", no_window)
+
     def test_iperf_metrics_use_the_receiver_and_keep_missing_retransmits(self):
         module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
         metrics = module["iperf_metrics"]

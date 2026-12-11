@@ -1,5 +1,5 @@
 const maxReportBytes = 8 * 1024 * 1024;
-const reportId = /^\/reports\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
+const reportPath = /^\/reports\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})(?:\/(ipv4|ipv6)\.svg)?$/;
 const reportHeaders = {
   "Content-Type": "text/html; charset=utf-8",
   "Cache-Control": "private, no-store",
@@ -8,6 +8,19 @@ const reportHeaders = {
   "X-Content-Type-Options": "nosniff",
   "X-Robots-Tag": "noindex, nofollow",
 };
+const imageHeaders = {
+  ...reportHeaders,
+  "Content-Type": "image/svg+xml; charset=utf-8",
+  "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'none'",
+};
+const chartElement = "svg|title|rect|text|line|path|circle";
+const chartAttribute = "d|fill|stroke|stroke-width|stroke-linecap|viewBox|width|height|xmlns|x|y|x1|y1|x2|y2|cx|cy|r|font-family|font-size|font-weight|text-anchor";
+const chartTag = new RegExp(`<(?:/(?:${chartElement})|(?:${chartElement})(?: (?:${chartAttribute})="[^"<]*")* ?/?)>`, "g");
+const hostedReport = new HTMLRewriter().on("#nodeseek-share", {
+  element(element) {
+    element.setAttribute("data-hosted", "true");
+  },
+});
 
 async function authorized(request, token) {
   const encoder = new TextEncoder();
@@ -20,6 +33,19 @@ async function authorized(request, token) {
 
 function error(status, message, headers = {}) {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store", ...headers } });
+}
+
+function chartFromReport(html, family) {
+  const marker = `<template id="preview-${family}">`;
+  const start = html.indexOf(marker);
+  if (start === -1) return null;
+  const end = html.indexOf("</template>", start + marker.length);
+  if (end === -1) return null;
+  const svg = html.slice(start + marker.length, end).trim();
+  if (!svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"') || !svg.endsWith("</svg>")) return null;
+  // Share uploads contain HTML. Expose only the static chart markup as an image.
+  if (svg.replace(chartTag, "").includes("<") || /(?:fill|stroke)="(?!#[0-9a-f]{6}"|none")/i.test(svg)) return null;
+  return svg;
 }
 
 export default {
@@ -41,15 +67,26 @@ export default {
       return Response.json({ url: link }, { status: 201, headers: { "Cache-Control": "no-store" } });
     }
 
-    const match = reportId.exec(url.pathname);
+    const match = reportPath.exec(url.pathname);
     if (!match) return error(404, "Report not found");
-    const key = `reports/${match[1]}`;
+    const [, id, family] = match;
+    const key = `reports/${id}`;
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return error(405, "Use GET or HEAD", { Allow: "GET, HEAD" });
+    }
+    if (family) {
+      const report = await env.REPORTS.get(key);
+      if (!report || report.size > maxReportBytes) return error(404, "Chart not found");
+      const chart = chartFromReport(await report.text(), family);
+      if (!chart) return error(404, "Chart not found");
+      return new Response(request.method === "HEAD" ? null : chart, { headers: imageHeaders });
+    }
     if (request.method === "HEAD") {
       const report = await env.REPORTS.head(key);
       return report ? new Response(null, { headers: reportHeaders }) : new Response(null, { status: 404 });
     }
-    if (request.method !== "GET") return error(405, "Use GET or HEAD", { Allow: "GET, HEAD" });
     const report = await env.REPORTS.get(key);
-    return report ? new Response(report.body, { headers: reportHeaders }) : error(404, "Report not found");
+    if (!report) return error(404, "Report not found");
+    return hostedReport.transform(new Response(report.body, { headers: reportHeaders }));
   },
 };

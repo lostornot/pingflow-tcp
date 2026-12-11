@@ -151,6 +151,25 @@ Version `v0.2.0` includes:
   single stream. The optional iperf3 listener is managed alongside the echo
   listener on a separate port.
 
+## Changes since v0.4.0
+
+- Telemetry v3 adds the endpoint's outgoing TCP segment count. For each side,
+  divide its retransmission delta by the sent-segment delta over the same
+  observed windows. The segment count includes ACKs. Keep v2 for older peers,
+  and leave the rate unavailable if either count is missing or the denominator
+  is zero. The iperf3 sender summary provides a count only.
+- Measure load RTT on a separate, paced echo connection in each bandwidth
+  stage. Report median, P95 and P99 and compare each to the corresponding
+  idle value. Keep only echoes fully within the estimated transfer window.
+  `--full` uses its matching quality baseline, and `--speed` tries a short
+  idle baseline against the echo port first.
+- Shareable HTML and SVG keep the first two IPv4 octets or IPv6 hextets and
+  can retain a safe custom label. Build both from allowlisted report fields.
+  Raw files retain the original endpoints for analysis. Keep upload opt-in.
+- The hosted report copies NodeSeek tab Markdown with one linked static SVG
+  per measured family and a link to the single interactive report. The
+  Worker serves these charts from the same uploaded HTML in private R2.
+
 ## Possible next steps
 
 - Consider a system service installer only if persistent server operation

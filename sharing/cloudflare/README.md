@@ -1,6 +1,8 @@
 # Share PingFlow reports with Cloudflare Workers and R2
 
-The Worker stores standalone HTML in a private R2 bucket and returns an unlisted URL. A bearer token is required to upload. Anyone who has a report URL can view it. The client uploads a separate copy with generic target names after interactive consent. Raw JSON and CSV stay on the client.
+The Worker stores standalone HTML in a private R2 bucket and returns an unlisted URL. A bearer token is required to upload. Anyone with the URL can view the report and its charts. After interactive consent the client uploads a separate HTML copy with masked addresses. Raw JSON and CSV stay on the client.
+
+The hosted report offers **复制为 NodeSeek 格式**. It copies Markdown with one tab per measured IP family, an embedded SVG in each tab, and the full report link. The updated Worker serves the SVGs embedded in the uploaded HTML at `/reports/<id>/ipv4.svg` and `/reports/<id>/ipv6.svg`. Existing HTML reports remain viewable. NodeSeek export is available for new reports uploaded with the updated client.
 
 ## Run locally
 
