@@ -20,11 +20,17 @@ bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/
 
 开测前的 `[Y/n]` 提示默认选择上传。回车或输入 `y`，测完会生成一份脱敏在线报告。输入 `n` 则仅在本机测试。在线分享无需账号，可一键复制为 NodeSeek 格式。
 
-## 示例报告
+## V2 示例报告
 
-[![PingFlow TCP 中文报告，展示 IPv4 和 IPv6 的延迟、重传与时间序列](docs/assets/report-v2-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/1872fceb-4066-45b6-8e70-15d4ce9df0d9#lang=zh&theme=light)
+[打开双栈在线报告](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb#lang=zh&theme=light) · 本机回环 `--full` 实测
 
-[打开双栈在线报告](https://pingflow-reports.applehelpinca-asr.workers.dev/r/1872fceb-4066-45b6-8e70-15d4ce9df0d9#lang=zh&theme=light) · 本机回环实测
+### 延迟与重传
+
+[![IPv4 与 IPv6 的连接质量、重传和 RTT 曲线](docs/assets/report-v2-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb#lang=zh&theme=light)
+
+### 带宽测试
+
+[![IPv4 与 IPv6 的 TCP 单流、多流和 UDP 双向测速及负载 RTT](docs/assets/report-v2-bandwidth-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb#lang=zh&theme=light)
 
 ## 常用选项
 
