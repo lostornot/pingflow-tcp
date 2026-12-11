@@ -2,27 +2,28 @@
 
 [English overview](../README.en.md) · [中文手册](USAGE.zh-CN.md)
 
-## Alternative launchers
+## fish and POSIX sh
 
-If jsDelivr is unavailable, use the GitHub Raw launcher in Bash or Zsh.
-
-```bash
-# VPS
-bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -s
-
-# Client
-bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -c VPS_IP
-```
-
-In fish or POSIX sh, pipe the pinned jsDelivr launcher to sh.
+Pipe the GitHub Raw launcher to sh.
 
 ```sh
 # VPS
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i | sh -s -- -s
+curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i | sh -s -- -s
 
 # Client
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i | sh -s -- -c VPS_IP
+curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i | sh -s -- -c VPS_HOST
 ```
+
+## Quick mode
+
+Omit arguments to open the menu, or select a mode directly.
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) --probe
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) --ssh USER@VPS_HOST
+```
+
+`--probe` measures TCP connect and HTTP/TLS Keep-Alive RTT from the current device to public endpoints. Its report shows client-side TCP statistics. `--ssh` requires working SSH access and a direct connection from the client to the PingFlow test port. Temporarily allow TCP 39001 for the test client. For `--full`, also allow the configured iperf3 port over TCP and UDP. Remove the temporary firewall rules after testing.
 
 ## What PingFlow measures
 

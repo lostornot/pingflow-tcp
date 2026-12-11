@@ -9,6 +9,7 @@ import ipaddress
 import json
 import math
 import os
+import shlex
 import shutil
 import socket
 import ssl
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 PUBLIC_REPORT_URL = "https://pingflow-reports.applehelpinca-asr.workers.dev/public-reports"
-DEFAULT_LAUNCHER_URL = "https://pingflow-reports.applehelpinca-asr.workers.dev"
+DEFAULT_LAUNCHER_URL = "https://raw.githubusercontent.com/lostornot/pingflow-tcp/main"
 DEFAULT_PORT = 39001
 DEFAULT_IPERF_PORT = 5201
 DEFAULT_IDLE_TIMEOUT = 300
@@ -412,18 +413,28 @@ def probe_keepalive_target(
     }
 
 
-def decide_probe_upload(no_upload: bool, yes: bool, is_tty: bool, prompt_fn=input) -> bool:
+def read_terminal(prompt: str) -> str:
+    if sys.stdin.isatty():
+        return input(prompt)
+    # Piped launchers can consume stdin before the quick program starts.
+    with open("/dev/tty", "r+b", buffering=0) as terminal:
+        terminal.write(prompt.encode("utf-8"))
+        answer = terminal.readline(4096)
+        if not answer:
+            raise EOFError
+        return answer.decode("utf-8", errors="replace").rstrip("\r\n")
+
+
+def decide_probe_upload(no_upload: bool, yes: bool, prompt_fn=read_terminal) -> bool:
     """Follow PingFlow's privacy rule: interactive prompts default Yes; non-interactive stays local unless -y."""
     if no_upload:
         return False
     if yes:
         return True
-    if not is_tty:
-        return False
     try:
-        answer = prompt_fn("\n是否上传脱敏 HTTP Keep-Alive 报告并生成在线分享链接？[Y/n]: ").strip().lower()
+        answer = prompt_fn("\n测试完成后上传脱敏 HTTP Keep-Alive 报告？[Y/n] ").strip().lower()
         return answer in ("", "y", "yes")
-    except EOFError:
+    except (EOFError, OSError):
         return False
 
 
@@ -486,6 +497,7 @@ def run_probe_mode(args: argparse.Namespace) -> int:
                     port = int(p_str)
             targets.append((host, host, port, path, use_tls))
 
+    should_upload = decide_probe_upload(args.no_upload, args.yes)
     print("PingFlow TCP · 单机 HTTP/TLS Keep-Alive 探测（每项 {:.0f} 秒，仅客户端侧重传，非原生 TCP Echo）".format(args.time))
     series: List[Dict[str, Any]] = []
     failures: List[str] = []
@@ -530,7 +542,6 @@ def run_probe_mode(args: argparse.Namespace) -> int:
         return 1
 
     report = {"measurement_type": "http_keepalive", "series": series, "bandwidth": [], "failures": failures}
-    should_upload = decide_probe_upload(args.no_upload, args.yes, sys.stdin.isatty())
     if should_upload:
         url = upload_public_report(report, args.upload_url or PUBLIC_REPORT_URL)
         if url:
@@ -674,7 +685,7 @@ def run_server_wrapper(raw: Sequence[str]) -> int:
     if ipv6:
         print("  公网 IPv6: {}".format(ipv6))
     print("\n在你的本地电脑复制并运行以下命令开始测试：")
-    print("  bash <(curl -sL {}) -c {}{}".format(launcher, target_hint, port_flag))
+    print("  bash <(curl -fsSL {}/i) -c {}{}".format(launcher, target_hint, port_flag))
     print("============================================================\n", flush=True)
 
     cmd = [sys.executable, pf, "-s"] + passthrough
@@ -771,8 +782,8 @@ def build_ssh_remote_command(
     return (
         "if command -v pingflow >/dev/null 2>&1; then "
         "exec pingflow -s{extra}; "
-        "else curl -fsSL {url}/i | exec sh -s -- -s{extra}; fi"
-    ).format(extra=extra, url=launcher_url.rstrip("/"))
+        "else curl -fsSL {url} | exec sh -s -- -s{extra}; fi"
+    ).format(extra=extra, url=shlex.quote(launcher_url.rstrip("/") + "/i"))
 
 
 def extract_host_from_ssh_spec(ssh_spec: str) -> str:
@@ -840,34 +851,31 @@ def run_ssh_mode(raw: Sequence[str]) -> int:
         start_new_session=True,
     )
 
-    ready = False
-    for _ in range(30):
-        if remote.poll() is not None:
-            err = remote.stderr.read() if remote.stderr else ""
-            print("远端启动失败：{}".format(err.strip()), file=sys.stderr)
-            return 1
-        try:
-            with socket.create_connection((target_host, port), timeout=0.6):
-                ready = True
-                break
-        except OSError:
-            time.sleep(0.5)
-
-    if not ready:
-        print("等待远端 {}:{} 监听超时，请确认防火墙已放行该端口。".format(target_host, port), file=sys.stderr)
-        terminate_remote_process(remote)
-        return 1
-
-    print("远端已就绪，开始本机到 {} 的端到端测试...\n".format(target_host), flush=True)
-    client_cmd = [sys.executable, pf, "-c", target_host] + passthrough
-
     try:
+        for _ in range(30):
+            if remote.poll() is not None:
+                err = remote.stderr.read() if remote.stderr else ""
+                print("远端启动失败：{}".format(err.strip()), file=sys.stderr)
+                return 1
+            try:
+                with socket.create_connection((target_host, port), timeout=0.6):
+                    break
+            except OSError:
+                time.sleep(0.5)
+        else:
+            print("等待远端 {}:{} 监听超时，请确认防火墙已放行该端口。".format(target_host, port), file=sys.stderr)
+            return 1
+
+        print("远端已就绪，开始本机到 {} 的端到端测试...\n".format(target_host), flush=True)
+        client_cmd = [sys.executable, pf, "-c", target_host] + passthrough
         return subprocess.call(client_cmd)
     except KeyboardInterrupt:
         return 130
     finally:
         print("\n正在自动清理远端临时服务端...", flush=True)
         terminate_remote_process(remote)
+        if remote.stderr is not None:
+            remote.stderr.close()
 
 
 def run_interactive_menu() -> int:
@@ -876,9 +884,10 @@ def run_interactive_menu() -> int:
     print("  2) 启动服务端等待本机连接（自动打印本机命令，无连接空闲自动退出）")
     print("  3) 连接目标 VPS 测试（输入 IP/域名，或 user@host 走 SSH 全自动）")
     try:
-        choice = input("请选择 [1-3] (默认 1): ").strip() or "1"
-    except EOFError:
-        choice = "1"
+        choice = read_terminal("请选择 [1-3] (默认 1): ").strip() or "1"
+    except (EOFError, OSError):
+        print("请在终端中运行菜单，或直接指定 --probe、-s 或 -c。", file=sys.stderr)
+        return 1
 
     if choice == "1":
         ns = build_probe_parser().parse_args([])
@@ -887,8 +896,8 @@ def run_interactive_menu() -> int:
         return run_server_wrapper(["-s"])
     if choice == "3":
         try:
-            target = input("请输入目标 IP/域名，或 user@host（走 SSH 全自动）: ").strip()
-        except EOFError:
+            target = read_terminal("请输入目标 IP/域名，或 user@host（走 SSH 全自动）: ").strip()
+        except (EOFError, OSError):
             return 1
         if not target:
             print("未输入目标地址。", file=sys.stderr)

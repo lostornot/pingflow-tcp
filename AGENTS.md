@@ -11,8 +11,8 @@ slow or has a long tail.
 
 - Public repository: `lostornot/pingflow-tcp`
 - Command: `pingflow`
-- Current release: `v0.6.2`
-- Implementation: one executable Python file using only the standard library
+- Current release: `v0.7.0`
+- Implementation: standard-library Python core and optional quick program
 - Supported runtime: Python 3.8 or newer on Linux and macOS
 
 ## Run and test
@@ -32,7 +32,8 @@ treating the failure as a code defect.
 
 - `pingflow`: client, server, protocol, statistics, and CLI
 - `install.sh`: latest/tagged GitHub Release installer with SHA-256 validation
-- `i`: minimal jsDelivr download-and-run entrypoint with an embedded SHA-256
+- `i`: GitHub Raw entrypoint verifying both program checksums
+- `pingflow-quick`: terminal menu, single-host HTTP probes, and SSH orchestration
 - `tests/`: unit and dual-stack integration tests
 - `sharing/cloudflare/`: optional hosted report Worker and private R2 binding
 - `.github/workflows/test.yml`: Linux/macOS test matrix

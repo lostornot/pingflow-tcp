@@ -2,7 +2,6 @@ import hashlib
 import http.server
 import json
 import os
-import re
 import runpy
 import shutil
 import socket
@@ -15,6 +14,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 PINGFLOW = str(ROOT / "pingflow")
@@ -206,6 +206,7 @@ class QuickModeTests(unittest.TestCase):
         pf_sha = hashlib.sha256((ROOT / "pingflow").read_bytes()).hexdigest()
         quick_sha = hashlib.sha256((ROOT / "pingflow-quick").read_bytes()).hexdigest()
         launcher_text = LAUNCHER.read_text(encoding="utf-8")
+        self.assertIn('EXPECTED_SHA256="{}"'.format(pf_sha), launcher_text)
         self.assertIn('EXPECTED_QUICK_SHA256="{}"'.format(quick_sha), launcher_text)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -215,17 +216,9 @@ class QuickModeTests(unittest.TestCase):
             shutil.copy2(ROOT / "pingflow", cdn_dir / "pingflow")
             shutil.copy2(ROOT / "pingflow-quick", cdn_dir / "pingflow-quick")
 
-            patched_launcher = re.sub(
-                r'^EXPECTED_SHA256="[a-f0-9]{64}"$',
-                'EXPECTED_SHA256="{}"'.format(pf_sha),
-                launcher_text,
-                count=1,
-                flags=re.MULTILINE,
-            )
-            script = tmp_path / "i"
-            script.write_text(patched_launcher, encoding="utf-8")
+            script = LAUNCHER
 
-            env = dict(os.environ, PINGFLOW_CDN_BASE="file://{}".format(cdn_dir))
+            env = dict(os.environ, PINGFLOW_DOWNLOAD_BASE=cdn_dir.as_uri())
             ok = subprocess.run(
                 ["sh", str(script), "--probe", "--help"],
                 env=env,
@@ -235,6 +228,10 @@ class QuickModeTests(unittest.TestCase):
             )
             self.assertEqual(ok.returncode, 0, msg=ok.stderr)
             self.assertIn("pingflow-quick --probe", ok.stdout)
+
+            ssh = subprocess.run(["sh", str(script), "--ssh="], env=env,
+                                 capture_output=True, text=True, timeout=10)
+            self.assertIn("--ssh 需要指定 USER@HOST", ssh.stderr)
 
             # Tamper with pingflow-quick and ensure launcher rejects it
             (cdn_dir / "pingflow-quick").write_text("#!/usr/bin/env python3\nprint('tampered')\n", encoding="utf-8")
@@ -248,7 +245,7 @@ class QuickModeTests(unittest.TestCase):
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("checksum verification failed", bad.stderr)
 
-            # Remove pingflow-quick (simulate CDN 404 before release tag):
+            # Simulate a missing quick file at the pinned distribution source.
             # -s must safely fall back to verified pingflow, while --probe must error cleanly.
             (cdn_dir / "pingflow-quick").unlink()
             srv_fallback = subprocess.run(
@@ -398,13 +395,28 @@ class QuickModeTests(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertTrue(wait_port_released(port), "remote pingflow -s leaked after client error")
 
+    def test_ssh_interrupt_before_connection_cleans_up(self):
+        run_ssh = self.mod["run_ssh_mode"]
+        remote, cleanup = Mock(), Mock()
+        remote.poll.return_value = None
+        with patch.dict(run_ssh.__globals__, {"terminate_remote_process": cleanup}):
+            with patch("subprocess.Popen", return_value=remote) as spawn, \
+                    patch("socket.create_connection", side_effect=KeyboardInterrupt), \
+                    patch("subprocess.call") as run_client:
+                self.assertEqual(run_ssh(["--ssh", "root@127.0.0.1"]), 130)
+        self.assertTrue(spawn.call_args.kwargs["start_new_session"])
+        cleanup.assert_called_once_with(remote)
+        run_client.assert_not_called()
+
     def test_decide_probe_upload_respects_privacy_contract(self):
         decide = self.mod["decide_probe_upload"]
-        self.assertFalse(decide(no_upload=False, yes=False, is_tty=False))
-        self.assertTrue(decide(no_upload=False, yes=True, is_tty=False))
-        self.assertFalse(decide(no_upload=True, yes=True, is_tty=True))
-        self.assertFalse(decide(no_upload=False, yes=False, is_tty=True, prompt_fn=lambda _: "n"))
-        self.assertTrue(decide(no_upload=False, yes=False, is_tty=True, prompt_fn=lambda _: ""))
+        unavailable = Mock(side_effect=OSError("No controlling terminal"))
+        self.assertFalse(decide(no_upload=False, yes=False, prompt_fn=unavailable))
+        self.assertTrue(decide(no_upload=False, yes=True, prompt_fn=unavailable))
+        self.assertFalse(decide(no_upload=True, yes=True, prompt_fn=unavailable))
+        unavailable.assert_called_once()
+        self.assertFalse(decide(no_upload=False, yes=False, prompt_fn=lambda _: "n"))
+        self.assertTrue(decide(no_upload=False, yes=False, prompt_fn=lambda _: ""))
 
     def test_keepalive_probe_against_local_http_server(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), KeepAliveHandler)

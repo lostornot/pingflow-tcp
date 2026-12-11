@@ -4,7 +4,7 @@
 
 PingFlow TCP 是一款轻量级端到端网络质量测评工具，面向自己的设备与 VPS 之间的真实连接。
 
-[English](README.en.md) · [使用手册与备用入口](docs/USAGE.zh-CN.md) · [版本下载](https://github.com/lostornot/pingflow-tcp/releases)
+[English](README.en.md) · [使用手册](docs/USAGE.zh-CN.md) · [版本下载](https://github.com/lostornot/pingflow-tcp/releases)
 
 ## 为什么需要 PingFlow TCP？
 
@@ -16,17 +16,19 @@ PingFlow TCP 是一款轻量级端到端网络质量测评工具，面向自己�
 
 ## 一键运行
 
-Linux 或 macOS，使用 Bash 或 Zsh，需要 Python 3.8+ 和 curl。以下命令使用固定的 jsDelivr 入口。
+Linux 或 macOS，使用 Bash 或 Zsh，需要 Python 3.8+ 和 curl。GitHub Raw 启动器下载同一版本的程序并校验 SHA-256。
 
 ```bash
 # 在 VPS 上运行
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -s
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -s
 
 # 在自己的设备上运行
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -c VPS_HOST
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -c VPS_HOST
 ```
 
 把 `VPS_HOST` 换成 VPS 的域名或 IP。域名默认测试解析到的 IPv4 和 IPv6，各取一个地址。TCP 39001 仅向可信测试客户端开放，测完按 Ctrl+C 停止服务。
+
+省略参数可打开快速菜单。支持单机 HTTP Keep-Alive 探测，也可通过已有 SSH 登录临时启动远端服务端。[快速模式用法](docs/USAGE.zh-CN.md#快速模式)
 
 开测前的 `[Y/n]` 提示默认选择上传。回车或输入 `y`，测完会生成一份脱敏在线报告。输入 `n` 则仅在本机测试。报告默认中文，网页可切换 EN。在线分享无需账号，可一键复制为 NodeSeek 格式，IPv4 和 IPv6 各有一张中文图。
 

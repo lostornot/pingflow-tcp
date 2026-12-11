@@ -82,14 +82,11 @@ loss.
   program SHA-256 before installation.
 - Passing `--run` to the installer downloads, validates, and runs PingFlow from
   a temporary directory without requiring installation or root privileges.
-- The short `i` entrypoint downloads an immutable tagged program through
-  jsDelivr, validates its embedded SHA-256, and runs it without contacting
-  GitHub from the user's machine.
-- List the tested, commit-pinned jsDelivr launcher first in both READMEs and
-  keep GitHub Raw in the usage guides as the fallback. Refresh the pinned
-  launcher URLs in the READMEs and guides with each release.
-- A `v*` tag runs tests and publishes `pingflow`, `install.sh`, and
-  `SHA256SUMS`.
+- The short `i` entrypoint uses GitHub Raw. Pin `pingflow` and `pingflow-quick`
+  to one immutable source revision and update both SHA-256 checksums when
+  preparing a release. The README commands point to the current `i` on `main`.
+- A `v*` tag runs tests and publishes `pingflow`, `pingflow-quick`, `install.sh`,
+  and `SHA256SUMS`.
 - Continuous integration covers Linux and macOS with Python 3.8 and 3.12.
 
 ## Stable baseline
@@ -214,6 +211,15 @@ Version `v0.2.0` includes:
 - V3 adds IP-family chart filters, log scaling, P99 guides, and directional
   throughput and loaded RTT cards. The NodeSeek share drawer links to the
   same family-specific Chinese SVGs and canonical report URL.
+
+## Version v0.7.0
+
+- The optional quick program provides a terminal menu, single-host HTTP
+  Keep-Alive probes, and SSH orchestration for temporary PingFlow servers.
+  SSH cleanup covers startup, the test, and interruptions.
+- Public V3 reports identify HTTP Keep-Alive probes and mark remote TCP
+  counters as unobservable. The Worker `/i` endpoint bootstraps the GitHub
+  Raw launcher used in the READMEs.
 
 ## Possible next steps
 

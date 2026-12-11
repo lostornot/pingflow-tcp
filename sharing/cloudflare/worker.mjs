@@ -46,7 +46,7 @@ else
   echo "pingflow launcher: curl or wget is required" >&2
   exit 1
 fi
-exec sh "$TMP_ENTRY" "$@"
+sh "$TMP_ENTRY" "$@"
 `;
 }
 
