@@ -23,7 +23,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/
 bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) --ssh USER@VPS_HOST
 ```
 
-`--probe` 从当前设备对公共 HTTP/TLS 节点测建连和 Keep-Alive RTT。报告只包含客户端侧可观测的 TCP 统计。`--ssh` 需要可用的 SSH 登录，并要求本机能直连 VPS 的 PingFlow 测试端口。临时放行 TCP 39001 给测试客户端，使用 `--full` 时还需放行配置的 iperf3 TCP 和 UDP 端口。测试结束后清理临时防火墙规则。
+`--probe` 默认从当前设备探测北京、上海、广东、湖北、四川、陕西、辽宁的电信、联通和移动节点，双栈各 5 次建连。节点清单来自 [TcpQuality](https://github.com/ibsgss/TcpQuality) 的公开 getNodes 接口；探测固定 IP 与端口，不跟随 DNS，也不发送 HTTP 请求。报告展示 P50/P95/P99 与建连成功次数（不是 IP 丢包率），不测长连接或带宽。`--regions bj,sh,gd` 可指定地区，`--regions all` 探测全国，`-4/-6` 限定地址族，`--count` 调整每节点次数。`--targets https://example.com` 保留自定义 HTTP/TLS Keep-Alive 模式（仅客户端侧 TCP 统计）。`--ssh` 需要可用的 SSH 登录，并要求本机能直连 VPS 的 PingFlow 测试端口。临时放行 TCP 39001 给测试客户端，使用 `--full` 时还需放行配置的 iperf3 TCP 和 UDP 端口。测试结束后清理临时防火墙规则。
 
 ## 测的是什么
 
