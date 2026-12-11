@@ -124,3 +124,32 @@ test("root and /i routes serve the short-URL launcher script", async () => {
     assert.match(body, /exec sh/);
   }
 });
+
+test("http_keepalive reports are clearly distinguished in SVG charts", async () => {
+  const env = resource();
+  const keepAliveFixture = {
+    measurement_type: "http_keepalive",
+    series: [
+      {
+        measurement_type: "http_keepalive",
+        target: "HTTP Keep-Alive Cloudflare · 1.1.*.*",
+        family: "IPv4",
+        payload_bytes: 96,
+        completed: 1,
+        duration: 2,
+        samples: [{ended_s: 1, rtt_ms: 12}],
+      },
+    ],
+    bandwidth: [],
+    failures: [],
+  };
+  const response = await upload(keepAliveFixture, env);
+  assert.equal(response.status, 201);
+  const {url} = await response.json();
+  const image = await worker.fetch(new Request(`${url}/ipv4.svg`), env);
+  assert.equal(image.status, 200);
+  const svg = await image.text();
+  assert.match(svg, /PingFlow TCP 网络质量报告（HTTP Keep-Alive 探测） · IPv4/);
+  assert.match(svg, /HTTP Keep-Alive Cloudflare · 1\.1\.\*\.\*/);
+  assert.match(svg, /HTTP Keep-Alive 请求—响应延迟（ms）/);
+});

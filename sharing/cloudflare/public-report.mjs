@@ -64,7 +64,7 @@ export function publicReport(input) {
     const size = numeric(item.payload_bytes);
     const completed = numeric(item.completed);
     if (size === null || !Number.isInteger(size) || size < 1 || size > 1048576) throw new Error("invalid payload size");
-    return {
+    const entry = {
       ...numbers(item, ["p99", "median", "connect", "reconnects", "attempted", "duration"]),
       label: `${target} / ${family} / ${size} B`,
       legend: `${size} B ${family} ${target}`,
@@ -72,6 +72,10 @@ export function publicReport(input) {
       family, completed, samples: samples(item.samples), tcp: tcp(item.tcp),
       decimated: item.decimated === true, color: colors[index % colors.length],
     };
+    if (item.measurement_type === "http_keepalive") {
+      entry.measurement_type = "http_keepalive";
+    }
+    return entry;
   });
   const bandwidth = input.bandwidth.map(item => {
     const [family, target] = identity(item);
@@ -86,7 +90,11 @@ export function publicReport(input) {
     throw new Error("no measurements");
   }
   const failures = Array.isArray(input.failures) && input.failures.length ? ["Some tests did not complete."] : [];
-  return {series, bandwidth, failures};
+  const report = {series, bandwidth, failures};
+  if (input.measurement_type === "http_keepalive") {
+    report.measurement_type = "http_keepalive";
+  }
+  return report;
 }
 
 function hasFamily(report, family) {
@@ -111,7 +119,11 @@ export function publicChart(report, family) {
   const bandwidth = report.bandwidth.filter(item => item.family === family);
   const parts = [];
   const text = (value, x, y, size = 15) => parts.push(`<text x="${x}" y="${y}" font-size="${size}">${xml(value)}</text>`);
-  const title = `PingFlow TCP 网络质量报告 · ${family}`;
+  const isKeepAlive = report.measurement_type === "http_keepalive" ||
+    (series.length > 0 && series.every(item => item.measurement_type === "http_keepalive"));
+  const title = isKeepAlive
+    ? `PingFlow TCP 网络质量报告（HTTP Keep-Alive 探测） · ${family}`
+    : `PingFlow TCP 网络质量报告 · ${family}`;
   text(title, 42, 45, 29);
   let row = 79;
   for (const item of series) {
@@ -132,7 +144,7 @@ export function publicChart(report, family) {
     }
     maxRtt ||= 1;
     end ||= 1;
-    text("请求—响应延迟（ms）", graph.left, graph.top - 6, 13);
+    text(isKeepAlive ? "HTTP Keep-Alive 请求—响应延迟（ms）" : "请求—响应延迟（ms）", graph.left, graph.top - 6, 13);
     for (let i = 0; i <= 4; i++) {
       const y = graph.bottom - (graph.bottom - graph.top) * i / 4;
       parts.push(`<line x1="${graph.left}" x2="${graph.right}" y1="${y}" y2="${y}" stroke="#c4d2cd"/>`);

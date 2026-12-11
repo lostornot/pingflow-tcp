@@ -1,35 +1,30 @@
 #!/usr/bin/env python3
-"""PingFlow Quick: zero-friction interactive launcher, single-host Keep-Alive probe,
-enhanced server wrapper, and one-line SSH orchestrator for PingFlow TCP."""
+"""PingFlow Quick: zero-friction interactive launcher, single-host HTTP Keep-Alive probe,
+enhanced server wrapper with real idle detection, and one-line SSH orchestrator."""
 
 from __future__ import annotations
 
 import argparse
-import http.client
 import ipaddress
 import json
 import math
 import os
-import platform
-import shlex
 import shutil
-import signal
 import socket
 import ssl
 import struct
 import subprocess
 import sys
-import tempfile
-import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 PUBLIC_REPORT_URL = "https://pingflow-reports.applehelpinca-asr.workers.dev/public-reports"
 DEFAULT_LAUNCHER_URL = "https://pingflow-reports.applehelpinca-asr.workers.dev"
 DEFAULT_PORT = 39001
+DEFAULT_IPERF_PORT = 5201
 DEFAULT_IDLE_TIMEOUT = 300
 DEFAULT_PROBE_DURATION = 10.0
 DEFAULT_CONNECT_PROBES = 5
@@ -42,6 +37,40 @@ DEFAULT_PUBLIC_TARGETS: List[Tuple[str, str, int, str, bool]] = [
     ("Google Gstatic", "www.gstatic.com", 443, "/generate_204", True),
     ("GitHub", "github.com", 443, "/robots.txt", True),
 ]
+
+
+class TCPInfo(NamedTuple):
+    retransmissions: Optional[int] = None
+    srtt_us: Optional[int] = None
+    cwnd_bytes: Optional[int] = None
+    segments_sent: Optional[int] = None
+
+
+def read_tcp_info(sock: socket.socket) -> TCPInfo:
+    """Read Linux or macOS TCP_INFO counters using the exact verified offsets from pingflow."""
+    try:
+        if sys.platform.startswith("linux"):
+            # Linux UAPI tcp_info, through tcpi_segs_out when available.
+            data = sock.getsockopt(socket.IPPROTO_TCP, getattr(socket, "TCP_INFO", 11), 140)
+            if len(data) >= 104:
+                retransmissions = struct.unpack_from("=I", data, 100)[0]
+                srtt, _, _, cwnd = struct.unpack_from("=4I", data, 68)
+                mss = struct.unpack_from("=I", data, 16)[0]
+                segments_sent = struct.unpack_from("=I", data, 136)[0] if len(data) >= 140 else None
+                return TCPInfo(retransmissions, srtt, cwnd * mss, segments_sent)
+        elif sys.platform == "darwin":
+            # XNU public tcp_connection_info. Older kernels may omit the trailing packet counter.
+            option = getattr(socket, "TCP_CONNECTION_INFO", 0x106)
+            data = sock.getsockopt(socket.IPPROTO_TCP, option, 256)
+            if len(data) >= 48:
+                cwnd = struct.unpack_from("=I", data, 24)[0]
+                srtt = struct.unpack_from("=I", data, 44)[0]
+                retransmissions = struct.unpack_from("=Q", data, 104)[0] if len(data) >= 112 else None
+                segments_sent = struct.unpack_from("=Q", data, 56)[0] if len(data) >= 64 else None
+                return TCPInfo(retransmissions, srtt * 1000, cwnd, segments_sent)
+    except OSError:
+        pass
+    return TCPInfo()
 
 
 def mask_ip(address: str) -> str:
@@ -57,6 +86,17 @@ def mask_ip(address: str) -> str:
     return "{}:{}:*:*:*:*:*:*".format(parts[0].lstrip("0") or "0", parts[1].lstrip("0") or "0")
 
 
+def format_keepalive_target(label: str, ip: str) -> str:
+    """Tag Keep-Alive targets explicitly so reports distinguish them from native TCP Echo."""
+    safe_label = "".join(ch for ch in label if ch.isalnum() or ch in " _-").strip()
+    prefix = "HTTP Keep-Alive"
+    if safe_label:
+        combined = "{} {}".format(prefix, safe_label)[:50].rstrip()
+    else:
+        combined = prefix
+    return "{} · {}".format(combined, mask_ip(ip))
+
+
 def percentile(values: Sequence[float], pct: float) -> Optional[float]:
     if not values:
         return None
@@ -69,43 +109,6 @@ def percentile(values: Sequence[float], pct: float) -> Optional[float]:
     if low == high:
         return round(ordered[low], 3)
     return round(ordered[low] + (ordered[high] - ordered[low]) * (pos - low), 3)
-
-
-def read_tcp_info(sock: socket.socket) -> Optional[Dict[str, Optional[float]]]:
-    """Read Linux or macOS client TCP_INFO counters outside timed request windows."""
-    system = platform.system()
-    try:
-        if system == "Linux" and hasattr(socket, "TCP_INFO"):
-            raw = sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 192)
-            if len(raw) >= 104:
-                snd_mss = struct.unpack_from("I", raw, 24)[0]
-                rtt_us = struct.unpack_from("I", raw, 68)[0]
-                snd_cwnd = struct.unpack_from("I", raw, 80)[0]
-                total_retrans = struct.unpack_from("I", raw, 100)[0]
-                segs_out = struct.unpack_from("I", raw, 124)[0] if len(raw) >= 128 else None
-                return {
-                    "total_retrans": float(total_retrans),
-                    "segs_out": float(segs_out) if segs_out is not None else None,
-                    "srtt_ms": round(rtt_us / 1000.0, 3) if rtt_us > 0 else None,
-                    "cwnd_bytes": float(snd_cwnd * snd_mss) if snd_cwnd > 0 and snd_mss > 0 else None,
-                }
-        elif system == "Darwin":
-            tcp_connection_info = 0x106
-            raw = sock.getsockopt(socket.IPPROTO_TCP, tcp_connection_info, 104)
-            if len(raw) >= 68:
-                srtt_ms = struct.unpack_from("I", raw, 12)[0]
-                snd_cwnd = struct.unpack_from("I", raw, 28)[0]
-                txretransmitpackets = struct.unpack_from("Q", raw, 60)[0]
-                txpackets = struct.unpack_from("Q", raw, 44)[0]
-                return {
-                    "total_retrans": float(txretransmitpackets),
-                    "segs_out": float(txpackets),
-                    "srtt_ms": float(srtt_ms) if srtt_ms > 0 else None,
-                    "cwnd_bytes": float(snd_cwnd) if snd_cwnd > 0 else None,
-                }
-    except OSError:
-        return None
-    return None
 
 
 def resolve_families(host: str, port: int, family_mode: str = "both") -> List[Tuple[str, str]]:
@@ -159,9 +162,9 @@ def open_keepalive_connection(
     use_tls: bool,
     timeout: float,
     insecure_tls: bool = False,
-) -> Tuple[socket.socket, socket.socket]:
-    """Open a TCP (and optional TLS) socket with TCP_NODELAY enabled.
-    Returns (io_socket, raw_tcp_socket)."""
+) -> socket.socket:
+    """Open an active TCP or TLS-wrapped socket with TCP_NODELAY enabled.
+    Always returns the active socket so getsockopt(TCP_INFO) works for both plain TCP and TLS."""
     sock_family = socket.AF_INET6 if family == "IPv6" else socket.AF_INET
     raw = socket.socket(sock_family, socket.SOCK_STREAM)
     raw.settimeout(timeout)
@@ -171,18 +174,22 @@ def open_keepalive_connection(
         pass
     raw.connect((ip, port))
     if not use_tls:
-        return raw, raw
+        return raw
     ctx = ssl.create_default_context()
     if insecure_tls:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
-    tls_sock = ctx.wrap_socket(raw, server_hostname=host)
+    try:
+        tls_sock = ctx.wrap_socket(raw, server_hostname=host)
+    except Exception:
+        raw.close()
+        raise
     tls_sock.settimeout(timeout)
-    return tls_sock, raw
+    return tls_sock
 
 
 def read_http_response(sock: socket.socket) -> Tuple[int, bool]:
-    """Read one HTTP/1.1 response header (+ body if present on non-HEAD) on a persistent socket.
+    """Read one HTTP/1.1 HEAD response header on a persistent socket.
     Returns (status_code, keep_alive_ok)."""
     buf = bytearray()
     while b"\r\n\r\n" not in buf:
@@ -240,22 +247,20 @@ def probe_keepalive_target(
     total_retrans = 0
     total_segs = 0
     observed_samples = 0
-    last_srtt: Optional[float] = None
-    last_cwnd: Optional[float] = None
+    last_srtt_ms: Optional[float] = None
+    last_cwnd: Optional[int] = None
 
-    io_sock: Optional[socket.socket] = None
-    raw_sock: Optional[socket.socket] = None
-    prev_info: Optional[Dict[str, Optional[float]]] = None
+    active_sock: Optional[socket.socket] = None
+    prev_info: Optional[TCPInfo] = None
 
     def close_conn() -> None:
-        nonlocal io_sock, raw_sock, prev_info
-        if io_sock is not None:
+        nonlocal active_sock, prev_info
+        if active_sock is not None:
             try:
-                io_sock.close()
+                active_sock.close()
             except OSError:
                 pass
-        io_sock = None
-        raw_sock = None
+        active_sock = None
         prev_info = None
 
     start_wall = time.perf_counter()
@@ -264,21 +269,22 @@ def probe_keepalive_target(
     try:
         while time.perf_counter() < deadline:
             reconnected_now = False
-            if io_sock is None:
+            if active_sock is None:
                 try:
-                    io_sock, raw_sock = open_keepalive_connection(
+                    active_sock = open_keepalive_connection(
                         ip, host, port, family, use_tls, timeout, insecure_tls=insecure_tls
                     )
                     connection_id += 1
                     if connection_id > 1:
                         reconnects += 1
                         reconnected_now = True
-                    io_sock.sendall(request_bytes)
-                    _, ka = read_http_response(io_sock)
+                    # One unmeasured warmup request on fresh connection
+                    active_sock.sendall(request_bytes)
+                    _, ka = read_http_response(active_sock)
                     if not ka:
                         close_conn()
                         continue
-                    prev_info = read_tcp_info(raw_sock) if raw_sock else None
+                    prev_info = read_tcp_info(active_sock)
                 except (OSError, EOFError, ValueError):
                     close_conn()
                     attempted += 1
@@ -303,8 +309,8 @@ def probe_keepalive_target(
             rtt_ms: Optional[float] = None
             keep_open = True
             try:
-                io_sock.sendall(request_bytes)
-                _, keep_open = read_http_response(io_sock)
+                active_sock.sendall(request_bytes)
+                _, keep_open = read_http_response(active_sock)
                 t1 = time.perf_counter()
                 rtt_ms = round((t1 - t0) * 1000.0, 3)
                 rtts.append(rtt_ms)
@@ -320,24 +326,28 @@ def probe_keepalive_target(
 
             ended_s = t1 - start_wall
             sample_tcp = None
-            if raw_sock is not None and keep_open:
-                cur_info = read_tcp_info(raw_sock)
-                if cur_info is not None and prev_info is not None:
-                    d_ret = max(0, int((cur_info["total_retrans"] or 0) - (prev_info["total_retrans"] or 0)))
-                    d_seg = None
-                    if cur_info["segs_out"] is not None and prev_info["segs_out"] is not None:
-                        d_seg = max(0, int(cur_info["segs_out"] - prev_info["segs_out"]))
+            if active_sock is not None and keep_open:
+                cur_info = read_tcp_info(active_sock)
+                if (
+                    prev_info is not None
+                    and cur_info.retransmissions is not None
+                    and prev_info.retransmissions is not None
+                ):
+                    d_ret = max(0, cur_info.retransmissions - prev_info.retransmissions)
+                    d_seg: Optional[int] = None
+                    if cur_info.segments_sent is not None and prev_info.segments_sent is not None:
+                        d_seg = max(0, cur_info.segments_sent - prev_info.segments_sent)
                         total_segs += d_seg
                     total_retrans += d_ret
                     observed_samples += 1
-                    last_srtt = cur_info["srtt_ms"]
-                    last_cwnd = cur_info["cwnd_bytes"]
-                    ret_pct = round(d_ret / d_seg * 100.0, 3) if d_seg and d_seg > 0 else 0.0
+                    last_srtt_ms = round(cur_info.srtt_us / 1000.0, 3) if cur_info.srtt_us is not None else None
+                    last_cwnd = cur_info.cwnd_bytes
+                    ret_pct = round(d_ret / d_seg * 100.0, 3) if d_seg and d_seg > 0 else None
                     sample_tcp = {
                         "client": {
                             "retransmissions": d_ret,
                             "retransmission_percent": ret_pct,
-                            "srtt_ms": last_srtt,
+                            "srtt_ms": last_srtt_ms,
                             "cwnd_bytes": last_cwnd,
                             "observed_samples": 1,
                         },
@@ -365,19 +375,18 @@ def probe_keepalive_target(
     decimated = False
     if len(samples) > 850:
         step = len(samples) / 850.0
-        selected = [samples[int(i * step)] for i in range(850)]
-        samples = selected
+        samples = [samples[int(i * step)] for i in range(850)]
         decimated = True
 
-    masked_target = "{} · {}".format(label, mask_ip(ip))
+    masked_target = format_keepalive_target(label, ip)
     summary_tcp = None
     if observed_samples > 0:
-        total_pct = round(total_retrans / total_segs * 100.0, 3) if total_segs > 0 else 0.0
+        total_pct = round(total_retrans / total_segs * 100.0, 3) if total_segs > 0 else None
         summary_tcp = {
             "client": {
                 "retransmissions": total_retrans,
                 "retransmission_percent": total_pct,
-                "srtt_ms": last_srtt,
+                "srtt_ms": last_srtt_ms,
                 "cwnd_bytes": last_cwnd,
                 "observed_samples": observed_samples,
             },
@@ -385,6 +394,7 @@ def probe_keepalive_target(
         }
 
     return {
+        "measurement_type": "http_keepalive",
         "target": masked_target,
         "family": family,
         "payload_bytes": payload_bytes,
@@ -400,6 +410,21 @@ def probe_keepalive_target(
         "tcp": summary_tcp,
         "decimated": decimated,
     }
+
+
+def decide_probe_upload(no_upload: bool, yes: bool, is_tty: bool, prompt_fn=input) -> bool:
+    """Follow PingFlow's privacy rule: interactive prompts default Yes; non-interactive stays local unless -y."""
+    if no_upload:
+        return False
+    if yes:
+        return True
+    if not is_tty:
+        return False
+    try:
+        answer = prompt_fn("\n是否上传脱敏 HTTP Keep-Alive 报告并生成在线分享链接？[Y/n]: ").strip().lower()
+        return answer in ("", "y", "yes")
+    except EOFError:
+        return False
 
 
 def upload_public_report(report: Dict[str, Any], upload_url: str = PUBLIC_REPORT_URL) -> Optional[str]:
@@ -426,7 +451,7 @@ def upload_public_report(report: Dict[str, Any], upload_url: str = PUBLIC_REPORT
 def print_nodeseek_markdown(report_url: str, families: Sequence[str]) -> None:
     tabs = []
     for fam in families:
-        tabs.append("::: tab-item {0}\n![PingFlow TCP {0} 测评]({1}/{2}.svg)\n:::".format(
+        tabs.append("::: tab-item {0}\n![PingFlow TCP HTTP Keep-Alive {0} 测评]({1}/{2}.svg)\n:::".format(
             fam, report_url, fam.lower()
         ))
     print("\n--- NodeSeek 论坛分享代码（直接复制发帖）---")
@@ -461,7 +486,7 @@ def run_probe_mode(args: argparse.Namespace) -> int:
                     port = int(p_str)
             targets.append((host, host, port, path, use_tls))
 
-    print("PingFlow TCP · 单机 Keep-Alive 公共节点探测（每项 {:.0f} 秒）".format(args.time))
+    print("PingFlow TCP · 单机 HTTP/TLS Keep-Alive 探测（每项 {:.0f} 秒，仅客户端侧重传，非原生 TCP Echo）".format(args.time))
     series: List[Dict[str, Any]] = []
     failures: List[str] = []
     offset = 0.0
@@ -472,7 +497,7 @@ def run_probe_mode(args: argparse.Namespace) -> int:
             failures.append("无法解析目标 {}".format(label))
             continue
         for family, ip in resolved:
-            print("  测试 {} ({}) ... ".format(label, family), end="", flush=True)
+            print("  测试 [HTTP Keep-Alive] {} ({}) ... ".format(label, family), end="", flush=True)
             item = probe_keepalive_target(
                 label=label,
                 host=host,
@@ -504,23 +529,61 @@ def run_probe_mode(args: argparse.Namespace) -> int:
         print("没有成功完成的探测样本。", file=sys.stderr)
         return 1
 
-    report = {"series": series, "bandwidth": [], "failures": failures}
-    should_upload = not args.no_upload
-    if should_upload and sys.stdin.isatty() and not args.yes:
-        try:
-            answer = input("\n是否上传脱敏报告并生成在线分享链接？[Y/n]: ").strip().lower()
-            should_upload = answer in ("", "y", "yes")
-        except EOFError:
-            should_upload = False
-
+    report = {"measurement_type": "http_keepalive", "series": series, "bandwidth": [], "failures": failures}
+    should_upload = decide_probe_upload(args.no_upload, args.yes, sys.stdin.isatty())
     if should_upload:
         url = upload_public_report(report, args.upload_url or PUBLIC_REPORT_URL)
         if url:
-            print("\n在线报告链接：{}".format(url))
+            print("\n在线报告链接（HTTP Keep-Alive 探测）：{}".format(url))
             fams = [f for f in ("IPv4", "IPv6") if any(s["family"] == f for s in series)]
             if fams:
                 print_nodeseek_markdown(url, fams)
     return 0
+
+
+def has_active_tcp_connections(ports: Sequence[int]) -> Optional[bool]:
+    """Return True if any ESTABLISHED TCP connection exists on any of `ports`,
+    False if none exist, or None if socket state cannot be inspected."""
+    wanted_hex = {"{:04X}".format(p) for p in ports}
+    if sys.platform.startswith("linux"):
+        inspected = False
+        for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+            try:
+                with open(path, "r", encoding="ascii") as handle:
+                    inspected = True
+                    next(handle, None)
+                    for line in handle:
+                        parts = line.split()
+                        if len(parts) < 4:
+                            continue
+                        local_addr = parts[1]
+                        state = parts[3]
+                        # 01 == TCP_ESTABLISHED
+                        if state == "01" and ":" in local_addr:
+                            local_port_hex = local_addr.rsplit(":", 1)[1].upper()
+                            if local_port_hex in wanted_hex:
+                                return True
+            except OSError:
+                continue
+        return False if inspected else None
+
+    if sys.platform == "darwin" and shutil.which("lsof"):
+        for port in ports:
+            try:
+                res = subprocess.run(
+                    ["lsof", "-nP", "-iTCP:{}".format(port), "-sTCP:ESTABLISHED"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    timeout=2,
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    return True
+            except (OSError, subprocess.SubprocessError):
+                return None
+        return False
+
+    return None
 
 
 def detect_public_ip(family: str) -> Optional[str]:
@@ -548,20 +611,64 @@ def find_pingflow_executable() -> Optional[str]:
     return shutil.which("pingflow")
 
 
-def run_server_wrapper(args: argparse.Namespace, passthrough: Sequence[str]) -> int:
+def extract_option_int(argv: Sequence[str], names: Sequence[str], default: int) -> int:
+    for idx, token in enumerate(argv):
+        for name in names:
+            if token == name and idx + 1 < len(argv) and argv[idx + 1].isdigit():
+                return int(argv[idx + 1])
+            if token.startswith(name + "=") and token.split("=", 1)[1].isdigit():
+                return int(token.split("=", 1)[1])
+    return default
+
+
+def split_server_args(raw: Sequence[str]) -> Tuple[int, int, int, List[str]]:
+    """Extract wrapper-only --idle-timeout while preserving all pingflow -s flags intact."""
+    idle_timeout = DEFAULT_IDLE_TIMEOUT
+    passthrough: List[str] = []
+    i = 0
+    while i < len(raw):
+        tok = raw[i]
+        if tok in ("-s", "--server"):
+            i += 1
+            continue
+        if tok == "--idle-timeout" and i + 1 < len(raw):
+            idle_timeout = int(raw[i + 1])
+            i += 2
+            continue
+        if tok.startswith("--idle-timeout="):
+            idle_timeout = int(tok.split("=", 1)[1])
+            i += 1
+            continue
+        passthrough.append(tok)
+        i += 1
+    port = extract_option_int(passthrough, ("-p", "--port"), DEFAULT_PORT)
+    iperf_port = extract_option_int(passthrough, ("--iperf-port",), DEFAULT_IPERF_PORT)
+    return idle_timeout, port, iperf_port, passthrough
+
+
+def run_server_wrapper(raw: Sequence[str]) -> int:
     pf = find_pingflow_executable()
     if not pf:
         print("未找到 pingflow 主程序，请设置 PINGFLOW_BIN 或将其放在同目录。", file=sys.stderr)
         return 1
 
+    idle_timeout, port, iperf_port, passthrough = split_server_args(raw)
     launcher = os.environ.get("PINGFLOW_LAUNCHER_URL", DEFAULT_LAUNCHER_URL).rstrip("/")
     ipv4 = detect_public_ip("IPv4")
     ipv6 = detect_public_ip("IPv6")
     target_hint = ipv4 or ipv6 or "<你的VPS_IP>"
-    port_flag = " -p {}".format(args.port) if args.port != DEFAULT_PORT else ""
+    port_flag = " -p {}".format(port) if port != DEFAULT_PORT else ""
 
+    monitored_ports = [port]
+    if "--full" in passthrough or "--speed" in passthrough:
+        monitored_ports.append(iperf_port)
+
+    can_monitor_idle = has_active_tcp_connections(monitored_ports) is not None
     print("============================================================")
-    print("PingFlow TCP 服务端已就绪（将在空闲 {} 秒后自动退出）".format(args.idle_timeout))
+    if idle_timeout > 0 and can_monitor_idle:
+        print("PingFlow TCP 服务端已就绪（连续无活跃连接 {} 秒后自动退出）".format(idle_timeout))
+    else:
+        print("PingFlow TCP 服务端已就绪（按 Ctrl+C 停止）")
     if ipv4:
         print("  公网 IPv4: {}".format(ipv4))
     if ipv6:
@@ -570,28 +677,77 @@ def run_server_wrapper(args: argparse.Namespace, passthrough: Sequence[str]) -> 
     print("  bash <(curl -sL {}) -c {}{}".format(launcher, target_hint, port_flag))
     print("============================================================\n", flush=True)
 
-    cmd = [sys.executable, pf, "-s"] + list(passthrough)
+    cmd = [sys.executable, pf, "-s"] + passthrough
     proc = subprocess.Popen(cmd)
-
-    def stop_on_timeout() -> None:
-        if proc.poll() is None:
-            print("\n已达到空闲超时（{} 秒），自动关闭服务端释放端口。".format(args.idle_timeout), flush=True)
-            proc.terminate()
-
-    timer: Optional[threading.Timer] = None
-    if args.idle_timeout > 0:
-        timer = threading.Timer(args.idle_timeout, stop_on_timeout)
-        timer.daemon = True
-        timer.start()
+    last_active = time.monotonic()
 
     try:
-        return proc.wait()
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                return rc
+            if idle_timeout > 0 and can_monitor_idle:
+                active = has_active_tcp_connections(monitored_ports)
+                if active:
+                    last_active = time.monotonic()
+                elif active is False and (time.monotonic() - last_active) >= idle_timeout:
+                    print(
+                        "\n连续 {} 秒无活跃连接，自动关闭服务端释放端口。".format(idle_timeout),
+                        flush=True,
+                    )
+                    proc.terminate()
+                    try:
+                        return proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        return proc.wait()
+            time.sleep(1.0)
     except KeyboardInterrupt:
         proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
         return 130
-    finally:
-        if timer is not None:
-            timer.cancel()
+
+
+def split_ssh_args(raw: Sequence[str]) -> Tuple[str, Optional[int], Optional[str], int, List[str]]:
+    """Extract only SSH-orchestration flags and forward ALL remaining pingflow client flags untouched."""
+    ssh_spec = ""
+    ssh_port: Optional[int] = None
+    target_host: Optional[str] = None
+    passthrough: List[str] = []
+    i = 0
+    while i < len(raw):
+        tok = raw[i]
+        if tok == "--ssh" and i + 1 < len(raw):
+            ssh_spec = raw[i + 1]
+            i += 2
+            continue
+        if tok.startswith("--ssh="):
+            ssh_spec = tok.split("=", 1)[1]
+            i += 1
+            continue
+        if tok == "--ssh-port" and i + 1 < len(raw):
+            ssh_port = int(raw[i + 1])
+            i += 2
+            continue
+        if tok.startswith("--ssh-port="):
+            ssh_port = int(tok.split("=", 1)[1])
+            i += 1
+            continue
+        if tok == "--target-host" and i + 1 < len(raw):
+            target_host = raw[i + 1]
+            i += 2
+            continue
+        if tok.startswith("--target-host="):
+            target_host = tok.split("=", 1)[1]
+            i += 1
+            continue
+        passthrough.append(tok)
+        i += 1
+    port = extract_option_int(passthrough, ("-p", "--port"), DEFAULT_PORT)
+    return ssh_spec, ssh_port, target_host, port, passthrough
 
 
 def build_ssh_remote_command(launcher_url: str, port: int, full_mode: bool) -> str:
@@ -609,7 +765,7 @@ def extract_host_from_ssh_spec(ssh_spec: str) -> str:
     return host.strip("[]")
 
 
-def run_ssh_mode(args: argparse.Namespace, passthrough: Sequence[str]) -> int:
+def run_ssh_mode(raw: Sequence[str]) -> int:
     pf = find_pingflow_executable()
     if not pf:
         print("未找到 pingflow 主程序。", file=sys.stderr)
@@ -618,16 +774,21 @@ def run_ssh_mode(args: argparse.Namespace, passthrough: Sequence[str]) -> int:
         print("未找到本机 ssh 命令。", file=sys.stderr)
         return 1
 
+    ssh_spec, ssh_port, target_host_opt, port, passthrough = split_ssh_args(raw)
+    if not ssh_spec:
+        print("--ssh 需要指定 USER@HOST。", file=sys.stderr)
+        return 1
+
     launcher = os.environ.get("PINGFLOW_LAUNCHER_URL", DEFAULT_LAUNCHER_URL).rstrip("/")
     full_mode = "--full" in passthrough or "--speed" in passthrough
-    remote_cmd = build_ssh_remote_command(launcher, args.port, full_mode)
+    remote_cmd = build_ssh_remote_command(launcher, port, full_mode)
     ssh_cmd = ["ssh", "-tt"]
-    if args.ssh_port:
-        ssh_cmd.extend(["-p", str(args.ssh_port)])
-    ssh_cmd.extend([args.ssh, remote_cmd])
+    if ssh_port:
+        ssh_cmd.extend(["-p", str(ssh_port)])
+    ssh_cmd.extend([ssh_spec, remote_cmd])
 
-    target_host = args.target_host or extract_host_from_ssh_spec(args.ssh)
-    print("正在通过 SSH 在 {} 临时启动 PingFlow 服务端...".format(args.ssh), flush=True)
+    target_host = target_host_opt or extract_host_from_ssh_spec(ssh_spec)
+    print("正在通过 SSH 在 {} 临时启动 PingFlow 服务端...".format(ssh_spec), flush=True)
     remote = subprocess.Popen(ssh_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 
     ready = False
@@ -637,22 +798,19 @@ def run_ssh_mode(args: argparse.Namespace, passthrough: Sequence[str]) -> int:
             print("远端启动失败：{}".format(err.strip()), file=sys.stderr)
             return 1
         try:
-            with socket.create_connection((target_host, args.port), timeout=0.6):
+            with socket.create_connection((target_host, port), timeout=0.6):
                 ready = True
                 break
         except OSError:
             time.sleep(0.5)
 
     if not ready:
-        print("等待远端 {}:{} 监听超时，请确认防火墙已放行该端口。".format(target_host, args.port), file=sys.stderr)
+        print("等待远端 {}:{} 监听超时，请确认防火墙已放行该端口。".format(target_host, port), file=sys.stderr)
         remote.terminate()
         return 1
 
     print("远端已就绪，开始本机到 {} 的端到端测试...\n".format(target_host), flush=True)
-    client_cmd = [sys.executable, pf, "-c", target_host]
-    if args.port != DEFAULT_PORT:
-        client_cmd.extend(["-p", str(args.port)])
-    client_cmd.extend(passthrough)
+    client_cmd = [sys.executable, pf, "-c", target_host] + passthrough
 
     try:
         return subprocess.call(client_cmd)
@@ -669,8 +827,8 @@ def run_ssh_mode(args: argparse.Namespace, passthrough: Sequence[str]) -> int:
 
 def run_interactive_menu() -> int:
     print("PingFlow TCP · 快速模式")
-    print("  1) 单机测公共节点（无需第二台机器，自动生成在线分享报告）")
-    print("  2) 启动服务端等待本机连接（自动打印本机命令，空闲自动退出）")
+    print("  1) 单机测公共节点（HTTP Keep-Alive，无需第二台机器，自动生成在线分享报告）")
+    print("  2) 启动服务端等待本机连接（自动打印本机命令，无连接空闲自动退出）")
     print("  3) 连接目标 VPS 测试（输入 IP/域名，或 user@host 走 SSH 全自动）")
     try:
         choice = input("请选择 [1-3] (默认 1): ").strip() or "1"
@@ -678,11 +836,10 @@ def run_interactive_menu() -> int:
         choice = "1"
 
     if choice == "1":
-        ns = parse_args(["--probe"])
+        ns = build_probe_parser().parse_args([])
         return run_probe_mode(ns)
     if choice == "2":
-        ns, extra = parse_known_args(["-s"])
-        return run_server_wrapper(ns, extra)
+        return run_server_wrapper(["-s"])
     if choice == "3":
         try:
             target = input("请输入目标 IP/域名，或 user@host（走 SSH 全自动）: ").strip()
@@ -692,8 +849,7 @@ def run_interactive_menu() -> int:
             print("未输入目标地址。", file=sys.stderr)
             return 1
         if "@" in target:
-            ns, extra = parse_known_args(["--ssh", target])
-            return run_ssh_mode(ns, extra)
+            return run_ssh_mode(["--ssh", target])
         pf = find_pingflow_executable()
         if not pf:
             print("未找到 pingflow 主程序。", file=sys.stderr)
@@ -704,55 +860,35 @@ def run_interactive_menu() -> int:
     return 1
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_probe_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="pingflow-quick",
-        description="PingFlow TCP quick launcher: single-host probe, enhanced server, SSH orchestration, and interactive menu.",
+        prog="pingflow-quick --probe",
+        description="Single-host HTTP/TLS Keep-Alive probe against public targets.",
     )
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--probe", action="store_true", help="run zero-server Keep-Alive probe against public targets")
-    mode.add_argument("--ssh", metavar="USER@HOST", help="auto-start remote server over SSH, run local test, and clean up")
-    mode.add_argument("-s", "--server", action="store_true", help="start server with public IP hint and idle auto-exit")
-    mode.add_argument("--menu", action="store_true", help="open interactive 1/2/3 menu")
-
-    parser.add_argument("--targets", help="comma-separated public targets for --probe (e.g. 1.1.1.1,github.com)")
-    parser.add_argument("-t", "--time", type=float, default=DEFAULT_PROBE_DURATION, help="seconds per target in --probe mode")
+    parser.add_argument("--probe", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--targets", help="comma-separated public targets (e.g. 1.1.1.1,github.com)")
+    parser.add_argument("-t", "--time", type=float, default=DEFAULT_PROBE_DURATION, help="seconds per target")
     parser.add_argument("--timeout", type=float, default=3.0, help="socket timeout in seconds")
-    parser.add_argument("-p", "--port", type=int, default=DEFAULT_PORT, help="PingFlow server port")
-    parser.add_argument("--ssh-port", type=int, help="SSH port for --ssh mode")
-    parser.add_argument("--target-host", help="override target host/IP when SSH alias differs from public host")
-    parser.add_argument("--idle-timeout", type=int, default=DEFAULT_IDLE_TIMEOUT, help="server idle auto-exit seconds (0 disables)")
     parser.add_argument("-4", dest="family_mode", action="store_const", const="ipv4", help="force IPv4")
     parser.add_argument("-6", dest="family_mode", action="store_const", const="ipv6", help="force IPv6")
-    parser.add_argument("--no-upload", action="store_true", help="skip uploading online report in --probe mode")
-    parser.add_argument("-y", "--yes", action="store_true", help="auto-confirm online report upload in --probe mode")
+    parser.add_argument("--no-upload", action="store_true", help="skip uploading online report")
+    parser.add_argument("-y", "--yes", action="store_true", help="auto-confirm online report upload")
     parser.add_argument("--upload-url", help="override public report upload URL")
     parser.add_argument("--insecure", action="store_true", help="skip TLS verification (for local self-signed testing)")
     parser.set_defaults(family_mode="both")
     return parser
 
 
-def parse_args(argv: Sequence[str]) -> argparse.Namespace:
-    return build_parser().parse_args(argv)
-
-
-def parse_known_args(argv: Sequence[str]) -> Tuple[argparse.Namespace, List[str]]:
-    return build_parser().parse_known_args(argv)
-
-
 def main(argv: Optional[Sequence[str]] = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
-    if not raw:
+    if not raw or raw[0] == "--menu":
         return run_interactive_menu()
-    args, extra = parse_known_args(raw)
-    if args.menu:
-        return run_interactive_menu()
-    if args.probe:
-        return run_probe_mode(args)
-    if args.ssh:
-        return run_ssh_mode(args, extra)
-    if args.server:
-        return run_server_wrapper(args, extra)
+    if "--probe" in raw:
+        return run_probe_mode(build_probe_parser().parse_args(raw))
+    if any(tok == "--ssh" or tok.startswith("--ssh=") for tok in raw):
+        return run_ssh_mode(raw)
+    if raw[0] in ("-s", "--server"):
+        return run_server_wrapper(raw)
 
     pf = find_pingflow_executable()
     if not pf:
