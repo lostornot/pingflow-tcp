@@ -31,7 +31,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from xml.etree import ElementTree
 
 
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 DEFAULT_PORT = 39001
 DEFAULT_PAYLOADS = (32, 1300)
 DEFAULT_DURATION = 20.0
@@ -50,6 +50,8 @@ SPEED_DIRECTIONS = ("upload", "download")
 UDP_RATE_PERCENT = 80
 MAX_TARGET_WORKERS = 8
 SHARE_MAX_BYTES = 8 * 1024 * 1024
+PUBLIC_REPORT_URL = "https://pingflow-reports.applehelpinca-asr.workers.dev/public-reports"
+PUBLIC_REPORT_MAX_BYTES = 4 * 1024 * 1024
 MAX_PAYLOAD = 1024 * 1024
 PROTOCOL_HELLO = b"PINGFLOW\x01"
 PROTOCOL_ACK = b"OK\x01"
@@ -1358,6 +1360,8 @@ def save_client_outputs(args: argparse.Namespace, document: Dict[str, Any]) -> N
 
 def run_client(args: argparse.Namespace) -> int:
     executable = find_iperf() if args.profile != "quality" else None
+    share = args.upload_url is not None and confirm_upload(args.upload_url)
+    args.collect_samples = args.collect_samples or share
     started_at = datetime.now(timezone.utc).isoformat()
     timeline_start = time.perf_counter()
     cancelled = threading.Event()
@@ -1430,8 +1434,8 @@ def run_client(args: argparse.Namespace) -> int:
     has_measurements = any(result["completed_samples"] for result in results) or any(
         stage["status"] == "ok" for target in bandwidth for stage in target["stages"]
     )
-    if args.upload_url and not args.json and has_measurements:
-        offer_upload(args.upload_url, document, args.upload_token)
+    if share and has_measurements:
+        share_report(args.upload_url, document, args.upload_token, args.public_share)
     if args.json:
         if args.collect_samples and not args.raw:
             document.pop("raw_schema")
@@ -1611,12 +1615,17 @@ def report_load(load: Dict[str, Any]) -> Dict[str, Any]:
     return result
 
 
-def build_report_data(documents: Sequence[Dict[str, Any]], compact: bool = False) -> Dict[str, Any]:
+def build_report_data(documents: Sequence[Dict[str, Any]], compact: bool = False,
+                      public: bool = False) -> Dict[str, Any]:
     series = []
     bandwidth = []
     failures = []
     names: Dict[Any, int] = {}
     prefixes: Dict[str, Dict[str, int]] = {}
+    chart_limit = 900 if compact else 5000
+    if public:
+        case_count = sum(len(document["results"]) for document in documents)
+        chart_limit = max(40, min(chart_limit, 1800 // max(1, case_count)))
 
     def report_name(result: Dict[str, Any], doc_index: int) -> str:
         host = result["requested_host"]
@@ -1665,7 +1674,7 @@ def build_report_data(documents: Sequence[Dict[str, Any]], compact: bool = False
                     if rtt is not None and (not isinstance(rtt, (int, float)) or not math.isfinite(rtt) or rtt < 0):
                         raise ValueError("sample RTT must be a nonnegative number or null")
                     previous = ended
-                selected = chart_samples(samples, 900 if compact else 5000)
+                selected = chart_samples(samples, chart_limit)
                 shifted = []
                 for sample in selected:
                     point = {key: iperf_metric(sample, key) for key in
@@ -1679,6 +1688,9 @@ def build_report_data(documents: Sequence[Dict[str, Any]], compact: bool = False
                     shifted.append(point)
                 series.append({
                     "label": label,
+                    "target": base,
+                    "payload_bytes": payload,
+                    "completed": iperf_metric(result, "completed_samples"),
                     "family": family,
                     "legend": "{} B {} {}".format(payload, family, base),
                     "description": "{} samples".format(iperf_metric(result, "completed_samples")),
@@ -1702,7 +1714,8 @@ def build_report_data(documents: Sequence[Dict[str, Any]], compact: bool = False
                         group[direction]["load_rtt"] = report_load(stage.get("load_rtt", {}))
                     groups.append(group)
                 family = report_family(result)
-                bandwidth.append({"label": "{} / {}".format(report_name(result, doc_index), family),
+                base = report_name(result, doc_index)
+                bandwidth.append({"label": "{} / {}".format(base, family), "target": base,
                                   "family": family, "groups": groups})
         except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as exc:
             raise PingFlowError("invalid report data in {}: {}".format(document.get("source", "this run"), exc)) from exc
@@ -1894,21 +1907,23 @@ def saved_share_config() -> Tuple[Optional[str], Optional[str]]:
 
 
 def confirm_upload(url: str) -> bool:
-    prompt = "\nShare to {} with target IP addresses masked.\nUpload shareable report? [y/N] ".format(urlsplit(url).netloc)
+    prompt = ("\nUpload one masked report to {} after the test? [Y/n] "
+              .format(urlsplit(url).netloc))
     try:
         # Download-and-run launchers use stdin to load the Python program.
         with open("/dev/tty", "r+b", buffering=0) as terminal:
             terminal.write(prompt.encode("utf-8"))
-            return terminal.readline(64).strip().lower() in (b"y", b"yes")
+            answer = terminal.readline(64)
+            return bool(answer) and answer.strip().lower() in (b"", b"y", b"yes")
     except OSError:
         return False
 
 
-def upload_report(url: str, body: bytes, token: Optional[str]) -> str:
-    if len(body) > SHARE_MAX_BYTES:
+def upload_report(url: str, body: bytes, token: Optional[str], public: bool = False) -> str:
+    if len(body) > (PUBLIC_REPORT_MAX_BYTES if public else SHARE_MAX_BYTES):
         raise PingFlowError("the shareable report exceeds the upload size limit")
     headers = {
-        "Content-Type": "text/html; charset=utf-8",
+        "Content-Type": "application/json" if public else "text/html; charset=utf-8",
         "Accept": "application/json",
         "User-Agent": "PingFlow/{}".format(VERSION),
     }
@@ -1928,12 +1943,14 @@ def upload_report(url: str, body: bytes, token: Optional[str]) -> str:
         raise PingFlowError("the report host did not return a valid link") from exc
 
 
-def offer_upload(url: str, document: Dict[str, Any], token: Optional[str]) -> None:
-    if not confirm_upload(url):
-        return
+def share_report(url: str, document: Dict[str, Any], token: Optional[str], public: bool) -> None:
     try:
-        body = render_html(build_report_data([document], compact=True), share=True).encode("utf-8")
-        link = upload_report(url, body, token)
+        report = build_report_data([document], compact=True, public=public)
+        if public:
+            body = json.dumps(report, separators=(",", ":"), allow_nan=False)
+        else:
+            body = render_html(report, share=True)
+        link = upload_report(url, body.encode("utf-8"), token, public=public)
     except PingFlowError as exc:
         print("Share unavailable: {}".format(exc), file=sys.stderr)
     else:
@@ -2491,8 +2508,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", metavar="DIR", help="root folder for the automatic report bundle (default: pingflow-reports)")
     parser.add_argument("--no-report", action="store_true", help="skip the automatic bundle and write only explicitly requested files")
     sharing = parser.add_mutually_exclusive_group()
-    sharing.add_argument("--upload-url", metavar="URL", help="share endpoint (or PINGFLOW_UPLOAD_URL), asks before uploading")
-    sharing.add_argument("--no-upload", action="store_true", help="disable the share prompt")
+    sharing.add_argument("--upload-url", metavar="URL", help="override the public report endpoint")
+    sharing.add_argument("--no-upload", action="store_true", help="run locally without the upload prompt")
     parser.add_argument(
         "-v",
         "--verbose",
@@ -2594,6 +2611,7 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         args.chart = args.chart if args.chart is not None else not (args.json or args.verbose)
         args.auto_report = not args.no_report and (not args.json or args.output_dir is not None)
         args.upload_token = None
+        args.public_share = False
         if args.no_upload or args.json:
             args.upload_url = None
         else:
@@ -2602,12 +2620,17 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
                 args.upload_token = os.environ.get("PINGFLOW_UPLOAD_TOKEN")
             else:
                 args.upload_url, args.upload_token = saved_share_config()
+            if not args.upload_url:
+                args.upload_url = PUBLIC_REPORT_URL
         if args.upload_url:
             try:
                 upload_origin(args.upload_url)
             except ValueError as exc:
                 parser.error("invalid upload URL: {}".format(exc))
-        args.collect_samples = bool(args.raw or output_paths or args.auto_report or args.upload_url)
+            args.public_share = urlsplit(args.upload_url).path == "/public-reports"
+            if args.public_share:
+                args.upload_token = None
+        args.collect_samples = bool(args.raw or output_paths or args.auto_report)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

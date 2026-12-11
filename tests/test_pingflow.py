@@ -321,7 +321,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.5.1")
+        self.assertEqual(completed.stdout.strip(), "PingFlow 0.6.0")
 
     def test_default_client_enables_both_payloads_and_reports(self):
         module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
@@ -545,6 +545,22 @@ class PingFlowIntegrationTests(unittest.TestCase):
 
 
 class SharingTests(unittest.TestCase):
+    def test_public_upload_is_default_and_requires_a_terminal_answer(self):
+        module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
+        parser = module["build_parser"]()
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.dict(os.environ, {"XDG_CONFIG_HOME": directory, "PINGFLOW_UPLOAD_TOKEN": "other-token"},
+                            clear=True):
+                args = parser.parse_args(["-c", "localhost"])
+                module["validate_args"](parser, args)
+        self.assertEqual(args.upload_url, module["PUBLIC_REPORT_URL"])
+        self.assertTrue(args.public_share)
+        self.assertIsNone(args.upload_token)
+        for answer, expected in [(b"y\n", True), (b"\n", True), (b"n\n", False), (b"", False)]:
+            with self.subTest(answer=answer), patch("builtins.open") as terminal:
+                terminal.return_value.__enter__.return_value.readline.return_value = answer
+                self.assertEqual(module["confirm_upload"](args.upload_url), expected)
+
     def test_saved_upload_token_stays_with_saved_endpoint(self):
         module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
         parser = module["build_parser"]()
@@ -695,7 +711,7 @@ class InstallerTests(unittest.TestCase):
                 timeout=10,
             )
             self.assertEqual(from_stdin.returncode, 0, from_stdin.stderr)
-            self.assertEqual(from_stdin.stdout.strip(), "PingFlow 0.5.1")
+            self.assertEqual(from_stdin.stdout.strip(), "PingFlow 0.6.0")
 
             bash = shutil.which("bash")
             if bash:
@@ -711,7 +727,7 @@ class InstallerTests(unittest.TestCase):
                     timeout=10,
                 )
                 self.assertEqual(from_bash.returncode, 0, from_bash.stderr)
-                self.assertEqual(from_bash.stdout.strip(), "PingFlow 0.5.1")
+                self.assertEqual(from_bash.stdout.strip(), "PingFlow 0.6.0")
 
     @unittest.skipUnless(shutil.which("curl"), "curl is unavailable")
     def test_run_mode_from_stdin(self):
@@ -740,7 +756,7 @@ class InstallerTests(unittest.TestCase):
             )
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.5.1")
+        self.assertEqual(completed.stdout.strip(), "PingFlow 0.6.0")
 
 
 if __name__ == "__main__":

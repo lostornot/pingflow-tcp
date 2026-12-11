@@ -9,6 +9,7 @@ export default defineConfig({
     env: {
       REPORTS: bindings.r2(),
       PINGFLOW_UPLOAD_TOKEN: bindings.secret(),
+      PUBLIC_UPLOAD_LIMIT: bindings.rateLimit({ namespace: "317009924", simple: { limit: 6, period: 60 } }),
     },
     observability: {
       enabled: true,

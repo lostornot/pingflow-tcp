@@ -178,6 +178,14 @@ Version `v0.2.0` includes:
   PingFlow config directory. The same report can be shared after the existing
   terminal confirmation without sourcing shell configuration on each run.
 
+## Version v0.6.0
+
+- The public sharing endpoint accepts structured masked measurements without a
+  token. The Worker validates fields and renders the interactive report and
+  NodeSeek charts. Existing authenticated HTML uploads remain compatible.
+- Interactive clients choose sharing before testing, with Yes as the default.
+  Automation without a terminal stays local. `--no-upload` skips the prompt.
+
 ## Possible next steps
 
 - Consider a system service installer only if persistent server operation

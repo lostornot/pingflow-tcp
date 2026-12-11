@@ -63,18 +63,18 @@ curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- 
 
 域名默认测试解析到的首个 IPv4 和首个 IPv6。只有一种地址时就测该地址。也可以用 `-c IPV4,IPV6` 一次传入两个地址。IPv6 地址不用加方括号。带宽模式需要两端都装 iperf3。
 
-每个地址默认约 40 秒。所有结果保存到 `pingflow-reports/` 下的同一份报告。配置分享服务后，测试结束时输入 **y**，即可获得一条包含所有结果的脱敏分享链接。
+测试前看到上传提示 `[Y/n]`，按回车或输入 **y** 就选择上传。测完会给出一条包含所有结果的脱敏报告链接，首次使用也无需配置。每个地址默认约 40 秒。输入 **n** 或加 `--no-upload` 可以仅在本机测试。
 
 ## 示例报告
 
-[**打开双栈在线示例报告**](https://pingflow-reports.applehelpinca-asr.workers.dev/reports/ac6fd4a7-1e5a-4b38-88b1-2d71f87aea6b)。这是用 `pingflow -c localhost` 实测生成的回环报告，包含 IPv4 和 IPv6，并可直接试用 **「复制为 NodeSeek 格式」**。
+[**打开双栈在线示例报告**](https://pingflow-reports.applehelpinca-asr.workers.dev/r/4dba8471-560d-490c-986d-74396440631c)。这是用 `pingflow -c localhost` 实测生成的回环报告，包含 IPv4 和 IPv6，并可直接试用 **「复制为 NodeSeek 格式」**。
 
 <details>
 <summary>预览 IPv4 和 IPv6 图表</summary>
 
-![IPv4 回环测试图](https://pingflow-reports.applehelpinca-asr.workers.dev/reports/ac6fd4a7-1e5a-4b38-88b1-2d71f87aea6b/ipv4.svg)
+![IPv4 回环测试图](https://pingflow-reports.applehelpinca-asr.workers.dev/r/4dba8471-560d-490c-986d-74396440631c/ipv4.svg)
 
-![IPv6 回环测试图](https://pingflow-reports.applehelpinca-asr.workers.dev/reports/ac6fd4a7-1e5a-4b38-88b1-2d71f87aea6b/ipv6.svg)
+![IPv6 回环测试图](https://pingflow-reports.applehelpinca-asr.workers.dev/r/4dba8471-560d-490c-986d-74396440631c/ipv6.svg)
 
 </details>
 
@@ -281,7 +281,9 @@ UDP 每个方向默认按对应方向 TCP 八流接收吞吐的 80% 发包。八
 
 HTML 和 SVG 在客户端遮住目标地址的后半部分，例如 `203.0.*.*` 和 `2001:db8:*:*:*:*:*:*`。手动标签使用文字、数字、空格、下划线和连字符时，可显示在掩码地址旁。原始 JSON 和 CSV 仍保留完整目标地址。
 
-将分享服务的地址和令牌一次保存到 `~/.config/pingflow/share.json` 后，每次运行都会自动加载。设置了 `$XDG_CONFIG_HOME` 时，使用其下的 `pingflow/share.json`。也可用 `PINGFLOW_UPLOAD_URL` 或 `--upload-url URL` 配合 `PINGFLOW_UPLOAD_TOKEN` 指定服务。交互式客户端会在测试结束时询问是否上传，直接回车选择 No。确认后上传脱敏的单文件 HTML。任何取得分享链接的人都可查看。`--no-upload` 可关闭询问。[Cloudflare Workers＋R2 后端配置](sharing/cloudflare/README.md)
+内置报告服务无需账号或上传令牌。交互式客户端会在测试前询问，选 Yes 后在测完时上传脱敏测量数据。任何拿到链接的人都能查看报告。JSON 模式和无终端的运行只在本机保存结果。
+
+自建分享服务可把地址和令牌保存到 `~/.config/pingflow/share.json`，也可以用 `PINGFLOW_UPLOAD_URL` 或 `--upload-url URL` 配合 `PINGFLOW_UPLOAD_TOKEN`。[Cloudflare Workers＋R2 后端配置](sharing/cloudflare/README.md)
 
 打开在线报告，点击 **复制为 NodeSeek 格式**，把 Markdown 粘贴进 NodeSeek 发帖编辑器。每个已测的 IP 协议栈占一个图片标签页，正文末尾附完整报告链接。双栈域名默认生成包含两种地址族的同一份报告。
 

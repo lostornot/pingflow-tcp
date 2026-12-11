@@ -11,7 +11,7 @@ slow or has a long tail.
 
 - Public repository: `lostornot/pingflow-tcp`
 - Command: `pingflow`
-- Current release: `v0.5.1`
+- Current release: `v0.6.0`
 - Implementation: one executable Python file using only the standard library
 - Supported runtime: Python 3.8 or newer on Linux and macOS
 
@@ -61,8 +61,12 @@ treating the failure as a code defect.
 - Keep exported HTML usable offline and distinguish retransmission observation
   windows from exact packet timings.
 - Mask target IPs before rendering HTML or SVG. Raw JSON and CSV may contain
-  full addresses. Upload only a separate masked HTML copy after terminal consent.
-  Keep the default No. Generate NodeSeek image tabs from the same masked data.
+  full addresses. Ask before an interactive test with Yes as the default
+  selection. Upload once after the run if selected. Generate NodeSeek tabs
+  from the same masked data.
+- The built-in public endpoint accepts allowlisted measurement JSON only.
+  Generate its HTML and SVG in the Worker. Keep the authenticated HTML endpoint
+  for existing report services.
 - Keep saved upload credentials paired with their saved endpoint. An explicit
   endpoint uses the token from its environment.
 - Use `-S/--size` as the primary single application-payload option; retain

@@ -1,6 +1,10 @@
 {
   "private": true,
   "type": "module",
+  "scripts": {
+    "build:template": "python3 build-report-template.py",
+    "test": "npm run build:template && node --test public-report.test.mjs"
+  },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.1",
     "cf": "1.0.0",
