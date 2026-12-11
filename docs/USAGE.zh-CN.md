@@ -8,20 +8,20 @@ GitHub Raw 下载较慢时，可用 jsDelivr 的固定版本。Bash 和 Zsh 使�
 
 ```bash
 # VPS
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@58b8599/i) -s
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -s
 
 # 客户端
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@58b8599/i) -c VPS_IP
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -c VPS_IP
 ```
 
 使用 fish 或 POSIX sh 时，可以把入口脚本传给 sh。
 
 ```sh
 # VPS
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@58b8599/i | sh -s -- -s
+curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i | sh -s -- -s
 
 # 客户端
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@58b8599/i | sh -s -- -c VPS_IP
+curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i | sh -s -- -c VPS_IP
 ```
 
 ## 测的是什么

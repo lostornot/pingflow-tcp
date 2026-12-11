@@ -8,20 +8,20 @@ Use the pinned jsDelivr launcher when GitHub Raw is slow. Use the first pair in 
 
 ```bash
 # VPS
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@58b8599/i) -s
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -s
 
 # Client
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@58b8599/i) -c VPS_IP
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -c VPS_IP
 ```
 
 In fish or POSIX sh, pipe the launcher to sh.
 
 ```sh
 # VPS
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@58b8599/i | sh -s -- -s
+curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i | sh -s -- -s
 
 # Client
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@58b8599/i | sh -s -- -c VPS_IP
+curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i | sh -s -- -c VPS_IP
 ```
 
 ## What PingFlow measures
