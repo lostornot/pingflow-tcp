@@ -2,6 +2,7 @@
 set -eu
 
 DOWNLOAD_BASE="${PINGFLOW_CDN_BASE:-https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@v0.6.2}"
+QUICK_BASE="${PINGFLOW_QUICK_BASE:-https://raw.githubusercontent.com/lostornot/pingflow-tcp/main}"
 EXPECTED_SHA256="aa7c32ab51e444ac04d88caa8dc5df97e006fe31298ca8f9f01f8b2d0d99d0fd"
 
 if [ "${1:-}" = "--run" ]; then
@@ -43,6 +44,22 @@ fi
 if [ "$actual_checksum" != "$EXPECTED_SHA256" ]; then
     echo "pingflow CDN runner: checksum verification failed" >&2
     exit 1
+fi
+
+use_quick=0
+case "${1:-}" in
+    ""|--probe|--ssh|--menu|-s|--server)
+        use_quick=1
+        ;;
+esac
+
+if [ "$use_quick" -eq 1 ]; then
+    if download "${DOWNLOAD_BASE}/pingflow-quick" "${temporary_dir}/pingflow-quick" 2>/dev/null \
+        || download "${QUICK_BASE}/pingflow-quick" "${temporary_dir}/pingflow-quick" 2>/dev/null; then
+        chmod 0755 "${temporary_dir}/pingflow" "${temporary_dir}/pingflow-quick"
+        PINGFLOW_BIN="${temporary_dir}/pingflow" python3 "${temporary_dir}/pingflow-quick" "$@"
+        exit $?
+    fi
 fi
 
 exec 3<"${temporary_dir}/pingflow"

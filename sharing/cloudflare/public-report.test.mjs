@@ -112,3 +112,15 @@ test("public route rejects HTML and invalid reports and enforces the limiter", a
   assert.equal((await upload(fixture, resource(false))).status, 429);
   assert.equal(env.records.size, 0);
 });
+
+test("root and /i routes serve the short-URL launcher script", async () => {
+  const env = resource();
+  for (const path of ["/", "/i"]) {
+    const res = await worker.fetch(new Request(origin + path), env);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /shellscript/);
+    const body = await res.text();
+    assert.match(body, new RegExp(`PINGFLOW_LAUNCHER_URL="${origin}"`));
+    assert.match(body, /exec sh/);
+  }
+});
