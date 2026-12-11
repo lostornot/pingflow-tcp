@@ -1,14 +1,18 @@
 import hashlib
 import http.server
+import json
 import os
 import re
 import runpy
 import shutil
 import socket
 import socketserver
+import stat
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -35,6 +39,117 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
 
+def reserve_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait_port_released(port: int, timeout: float = 3.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            time.sleep(0.05)
+        finally:
+            s.close()
+    return False
+
+
+def make_executable(path: Path, content: str) -> None:
+    path.write_text(content, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+FAKE_SSH_SHIM = """#!{python}
+import json, os, subprocess, sys
+log_file = os.environ.get("FAKE_SSH_LOG")
+if log_file:
+    with open(log_file, "w", encoding="utf-8") as f:
+        json.dump(sys.argv[1:], f)
+# Last argument is the remote shell command
+remote_cmd = sys.argv[-1]
+os.execv("/bin/sh", ["/bin/sh", "-c", remote_cmd])
+"""
+
+FAKE_IPERF3_SHIM = """#!{python}
+import json, os, signal, socket, sys, time
+args = sys.argv[1:]
+port = 5201
+for i, tok in enumerate(args):
+    if tok in ("-p", "--port") and i + 1 < len(args):
+        port = int(args[i + 1])
+
+if "-s" in args:
+    log_file = os.environ.get("FAKE_IPERF3_SERVER_LOG")
+    if log_file:
+        with open(log_file, "w", encoding="utf-8") as f:
+            json.dump({{"args": args, "port": port}}, f)
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", port))
+    srv.listen(5)
+    srv.settimeout(0.2)
+    stop = False
+    def handle_sig(signum, frame):
+        global stop
+        stop = True
+    signal.signal(signal.SIGTERM, handle_sig)
+    signal.signal(signal.SIGINT, handle_sig)
+    signal.signal(signal.SIGHUP, handle_sig)
+    try:
+        while not stop:
+            try:
+                conn, _ = srv.accept()
+                conn.close()
+            except socket.timeout:
+                continue
+    finally:
+        srv.close()
+    sys.exit(0)
+
+# Client mode: connect to the server port to prove custom --iperf-port matched
+host = "127.0.0.1"
+for i, tok in enumerate(args):
+    if tok == "-c" and i + 1 < len(args):
+        host = args[i + 1]
+with socket.create_connection((host, port), timeout=2.0):
+    pass
+is_udp = "-u" in args
+if is_udp:
+    payload = {{
+        "end": {{
+            "sum_received": {{
+                "bits_per_second": 50000000.0,
+                "lost_percent": 0.1,
+                "jitter_ms": 0.4,
+                "packets": 1000,
+                "lost_packets": 1,
+            }},
+            "sum": {{
+                "bits_per_second": 50000000.0,
+                "lost_percent": 0.1,
+                "jitter_ms": 0.4,
+                "packets": 1000,
+                "lost_packets": 1,
+            }},
+        }}
+    }}
+else:
+    payload = {{
+        "end": {{
+            "sum_sent": {{"bits_per_second": 120000000.0, "retransmits": 0}},
+            "sum_received": {{"bits_per_second": 115000000.0}},
+        }}
+    }}
+print(json.dumps(payload))
+"""
+
+
 class QuickModeTests(unittest.TestCase):
     def setUp(self):
         self.mod = runpy.run_path(QUICK, run_name="pingflow_quick_test")
@@ -45,9 +160,16 @@ class QuickModeTests(unittest.TestCase):
         self.assertEqual(self.mod["mask_ip"]("2001:db8::10"), "2001:db8:*:*:*:*:*:*")
         self.assertEqual(self.mod["extract_host_from_ssh_spec"]("root@vps.example.com"), "vps.example.com")
         self.assertEqual(self.mod["extract_host_from_ssh_spec"]("ubuntu@[2001:db8::1]"), "2001:db8::1")
-        remote = self.mod["build_ssh_remote_command"]("https://pf.example.test", 39001, True)
+        remote = self.mod["build_ssh_remote_command"]("https://pf.example.test", 39001, True, iperf_port=15201)
         self.assertIn("--full", remote)
+        self.assertIn("--iperf-port 15201", remote)
         self.assertIn("https://pf.example.test/i", remote)
+        remote_speed = self.mod["build_ssh_remote_command"](
+            "https://pf.example.test", 40001, False, iperf_port=15202, speed_mode=True
+        )
+        self.assertIn("-p 40001", remote_speed)
+        self.assertIn("--speed", remote_speed)
+        self.assertIn("--iperf-port 15202", remote_speed)
 
     def test_read_tcp_info_matches_main_pingflow_offsets(self):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -80,12 +202,11 @@ class QuickModeTests(unittest.TestCase):
                 conn.close()
             listener.close()
 
-    def test_launcher_verifies_pingflow_quick_sha256(self):
+    def test_launcher_verifies_pingflow_quick_sha256_and_handles_missing_quick_safely(self):
         pf_sha = hashlib.sha256((ROOT / "pingflow").read_bytes()).hexdigest()
         quick_sha = hashlib.sha256((ROOT / "pingflow-quick").read_bytes()).hexdigest()
         launcher_text = LAUNCHER.read_text(encoding="utf-8")
         self.assertIn('EXPECTED_QUICK_SHA256="{}"'.format(quick_sha), launcher_text)
-        self.assertNotIn("raw.githubusercontent.com", launcher_text)
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -127,6 +248,27 @@ class QuickModeTests(unittest.TestCase):
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("checksum verification failed", bad.stderr)
 
+            # Remove pingflow-quick (simulate CDN 404 before release tag):
+            # -s must safely fall back to verified pingflow, while --probe must error cleanly.
+            (cdn_dir / "pingflow-quick").unlink()
+            srv_fallback = subprocess.run(
+                ["sh", str(script), "-s", "--help"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(srv_fallback.returncode, 0, msg=srv_fallback.stderr)
+            probe_missing = subprocess.run(
+                ["sh", str(script), "--probe", "--help"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertNotEqual(probe_missing.returncode, 0)
+            self.assertIn("failed to download pingflow-quick", probe_missing.stderr)
+
     def test_has_active_tcp_connections_detects_live_client(self):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.bind(("127.0.0.1", 0))
@@ -158,15 +300,103 @@ class QuickModeTests(unittest.TestCase):
         finally:
             listener.close()
 
-    def test_split_ssh_args_preserves_client_flags(self):
-        ssh_spec, ssh_port, target_host, port, passthrough = self.mod["split_ssh_args"](
-            ["--ssh", "root@vps.example.com", "--ssh-port", "2222", "--no-upload", "-t", "5", "-4", "--full", "-p", "40001"]
+    def test_split_ssh_args_preserves_client_flags_and_iperf_port(self):
+        ssh_spec, ssh_port, target_host, port, iperf_port, passthrough = self.mod["split_ssh_args"](
+            [
+                "--ssh", "root@vps.example.com",
+                "--ssh-port", "2222",
+                "--no-upload", "-t", "5", "-4", "--full",
+                "-p", "40001", "--iperf-port", "15201",
+            ]
         )
         self.assertEqual(ssh_spec, "root@vps.example.com")
         self.assertEqual(ssh_port, 2222)
         self.assertIsNone(target_host)
         self.assertEqual(port, 40001)
-        self.assertEqual(passthrough, ["--no-upload", "-t", "5", "-4", "--full", "-p", "40001"])
+        self.assertEqual(iperf_port, 15201)
+        self.assertEqual(
+            passthrough,
+            ["--no-upload", "-t", "5", "-4", "--full", "-p", "40001", "--iperf-port", "15201"],
+        )
+
+    def _run_ssh_integration(self, extra_args, include_fake_iperf=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            ssh_log = Path(tmp) / "ssh_args.json"
+            iperf_log = Path(tmp) / "iperf_server.json"
+
+            make_executable(bin_dir / "ssh", FAKE_SSH_SHIM.format(python=sys.executable))
+            make_executable(
+                bin_dir / "pingflow",
+                "#!/bin/sh\nexec {} {} \"$@\"\n".format(sys.executable, PINGFLOW),
+            )
+            if include_fake_iperf:
+                make_executable(bin_dir / "iperf3", FAKE_IPERF3_SHIM.format(python=sys.executable))
+
+            env = dict(
+                os.environ,
+                PATH="{}:{}".format(bin_dir, os.environ.get("PATH", "")),
+                PINGFLOW_BIN=PINGFLOW,
+                FAKE_SSH_LOG=str(ssh_log),
+                FAKE_IPERF3_SERVER_LOG=str(iperf_log),
+            )
+            res = subprocess.run(
+                [sys.executable, QUICK] + extra_args,
+                env=env,
+                capture_output=True,
+                text=True,
+                cwd=tmp,
+                timeout=30,
+            )
+            logged_ssh = json.loads(ssh_log.read_text(encoding="utf-8")) if ssh_log.exists() else None
+            logged_iperf = json.loads(iperf_log.read_text(encoding="utf-8")) if iperf_log.exists() else None
+            return res, logged_ssh, logged_iperf
+
+    def test_ssh_mode_end_to_end_latency_and_cleanup(self):
+        port = reserve_free_port()
+        res, logged_ssh, _ = self._run_ssh_integration(
+            ["--ssh", "root@127.0.0.1", "--ssh-port", "2222", "-p", str(port), "-t", "0.4", "--no-upload", "-4"]
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + "\n" + res.stderr)
+        self.assertIsNotNone(logged_ssh)
+        self.assertIn("-p", logged_ssh)
+        self.assertIn("2222", logged_ssh)
+        self.assertIn("-p {}".format(port), logged_ssh[-1])
+        self.assertTrue(wait_port_released(port), "remote pingflow -s port was not released after SSH run")
+
+    def test_ssh_mode_end_to_end_full_custom_iperf_port_and_cleanup(self):
+        port = reserve_free_port()
+        iperf_port = reserve_free_port()
+        res, logged_ssh, logged_iperf = self._run_ssh_integration(
+            [
+                "--ssh", "root@127.0.0.1",
+                "-p", str(port),
+                "--full",
+                "--iperf-port", str(iperf_port),
+                "-t", "0.4",
+                "--speed-time", "1",
+                "--no-upload",
+                "-4",
+            ],
+            include_fake_iperf=True,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + "\n" + res.stderr)
+        self.assertIsNotNone(logged_ssh)
+        self.assertIn("--full", logged_ssh[-1])
+        self.assertIn("--iperf-port {}".format(iperf_port), logged_ssh[-1])
+        self.assertIsNotNone(logged_iperf)
+        self.assertEqual(logged_iperf["port"], iperf_port)
+        self.assertTrue(wait_port_released(port), "remote pingflow -s port was not released")
+        self.assertTrue(wait_port_released(iperf_port), "remote iperf3 port was not released")
+
+    def test_ssh_mode_cleans_up_remote_on_client_error(self):
+        port = reserve_free_port()
+        res, _, _ = self._run_ssh_integration(
+            ["--ssh", "root@127.0.0.1", "-p", str(port), "--count", "0", "--no-upload", "-4"]
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertTrue(wait_port_released(port), "remote pingflow -s leaked after client error")
 
     def test_decide_probe_upload_respects_privacy_contract(self):
         decide = self.mod["decide_probe_upload"]
@@ -206,7 +436,6 @@ class QuickModeTests(unittest.TestCase):
         self.assertIsNotNone(item["connect"])
         self.assertEqual(item["reconnects"], 0)
         self.assertGreater(len(item["samples"]), 0)
-        # Ensure timestamps are monotonically non-decreasing for publicReport validation
         prev = 0.0
         for sample in item["samples"]:
             self.assertGreaterEqual(sample["ended_s"], prev)

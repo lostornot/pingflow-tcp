@@ -711,7 +711,7 @@ def run_server_wrapper(raw: Sequence[str]) -> int:
         return 130
 
 
-def split_ssh_args(raw: Sequence[str]) -> Tuple[str, Optional[int], Optional[str], int, List[str]]:
+def split_ssh_args(raw: Sequence[str]) -> Tuple[str, Optional[int], Optional[str], int, int, List[str]]:
     """Extract only SSH-orchestration flags and forward ALL remaining pingflow client flags untouched."""
     ssh_spec = ""
     ssh_port: Optional[int] = None
@@ -747,22 +747,62 @@ def split_ssh_args(raw: Sequence[str]) -> Tuple[str, Optional[int], Optional[str
         passthrough.append(tok)
         i += 1
     port = extract_option_int(passthrough, ("-p", "--port"), DEFAULT_PORT)
-    return ssh_spec, ssh_port, target_host, port, passthrough
+    iperf_port = extract_option_int(passthrough, ("--iperf-port",), DEFAULT_IPERF_PORT)
+    return ssh_spec, ssh_port, target_host, port, iperf_port, passthrough
 
 
-def build_ssh_remote_command(launcher_url: str, port: int, full_mode: bool) -> str:
-    extra = " --full" if full_mode else ""
-    port_arg = " -p {}".format(port) if port != DEFAULT_PORT else ""
+def build_ssh_remote_command(
+    launcher_url: str,
+    port: int,
+    full_mode: bool,
+    iperf_port: int = DEFAULT_IPERF_PORT,
+    speed_mode: bool = False,
+) -> str:
+    extra_parts: List[str] = []
+    if port != DEFAULT_PORT:
+        extra_parts.append("-p {}".format(port))
+    if full_mode:
+        extra_parts.append("--full")
+    elif speed_mode:
+        extra_parts.append("--speed")
+    if (full_mode or speed_mode) and iperf_port != DEFAULT_IPERF_PORT:
+        extra_parts.append("--iperf-port {}".format(iperf_port))
+    extra = (" " + " ".join(extra_parts)) if extra_parts else ""
     return (
         "if command -v pingflow >/dev/null 2>&1; then "
-        "exec pingflow -s{port}{extra}; "
-        "else exec bash <(curl -fsSL {url}/i) -s{port}{extra}; fi"
-    ).format(port=port_arg, extra=extra, url=launcher_url.rstrip("/"))
+        "exec pingflow -s{extra}; "
+        "else curl -fsSL {url}/i | exec sh -s -- -s{extra}; fi"
+    ).format(extra=extra, url=launcher_url.rstrip("/"))
 
 
 def extract_host_from_ssh_spec(ssh_spec: str) -> str:
     host = ssh_spec.split("@", 1)[-1]
     return host.strip("[]")
+
+
+def terminate_remote_process(remote: subprocess.Popen) -> None:
+    if remote.poll() is None:
+        try:
+            if hasattr(os, "killpg"):
+                os.killpg(os.getpgid(remote.pid), 15)
+            else:
+                remote.terminate()
+        except OSError:
+            remote.terminate()
+        try:
+            remote.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            try:
+                if hasattr(os, "killpg"):
+                    os.killpg(os.getpgid(remote.pid), 9)
+                else:
+                    remote.kill()
+            except OSError:
+                remote.kill()
+            try:
+                remote.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def run_ssh_mode(raw: Sequence[str]) -> int:
@@ -774,14 +814,17 @@ def run_ssh_mode(raw: Sequence[str]) -> int:
         print("未找到本机 ssh 命令。", file=sys.stderr)
         return 1
 
-    ssh_spec, ssh_port, target_host_opt, port, passthrough = split_ssh_args(raw)
+    ssh_spec, ssh_port, target_host_opt, port, iperf_port, passthrough = split_ssh_args(raw)
     if not ssh_spec:
         print("--ssh 需要指定 USER@HOST。", file=sys.stderr)
         return 1
 
     launcher = os.environ.get("PINGFLOW_LAUNCHER_URL", DEFAULT_LAUNCHER_URL).rstrip("/")
-    full_mode = "--full" in passthrough or "--speed" in passthrough
-    remote_cmd = build_ssh_remote_command(launcher, port, full_mode)
+    full_mode = "--full" in passthrough
+    speed_mode = "--speed" in passthrough
+    remote_cmd = build_ssh_remote_command(
+        launcher, port, full_mode, iperf_port=iperf_port, speed_mode=speed_mode
+    )
     ssh_cmd = ["ssh", "-tt"]
     if ssh_port:
         ssh_cmd.extend(["-p", str(ssh_port)])
@@ -789,7 +832,13 @@ def run_ssh_mode(raw: Sequence[str]) -> int:
 
     target_host = target_host_opt or extract_host_from_ssh_spec(ssh_spec)
     print("正在通过 SSH 在 {} 临时启动 PingFlow 服务端...".format(ssh_spec), flush=True)
-    remote = subprocess.Popen(ssh_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    remote = subprocess.Popen(
+        ssh_cmd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
 
     ready = False
     for _ in range(30):
@@ -806,7 +855,7 @@ def run_ssh_mode(raw: Sequence[str]) -> int:
 
     if not ready:
         print("等待远端 {}:{} 监听超时，请确认防火墙已放行该端口。".format(target_host, port), file=sys.stderr)
-        remote.terminate()
+        terminate_remote_process(remote)
         return 1
 
     print("远端已就绪，开始本机到 {} 的端到端测试...\n".format(target_host), flush=True)
@@ -818,11 +867,7 @@ def run_ssh_mode(raw: Sequence[str]) -> int:
         return 130
     finally:
         print("\n正在自动清理远端临时服务端...", flush=True)
-        remote.terminate()
-        try:
-            remote.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            remote.kill()
+        terminate_remote_process(remote)
 
 
 def run_interactive_menu() -> int:
