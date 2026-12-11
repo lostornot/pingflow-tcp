@@ -16,14 +16,14 @@ Complementary to ping, TCPing, NodeQuality, TcpQuality and iperf3: combine conne
 
 ## Quick start
 
-Use Bash or Zsh on Linux or macOS with Python 3.8+ and curl.
+Use Bash or Zsh on Linux or macOS with Python 3.8+ and curl. The commands below use the pinned jsDelivr launcher.
 
 ```bash
 # VPS
-bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -s
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -s
 
 # Client
-bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -c VPS_HOST
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -c VPS_HOST
 ```
 
 Replace `VPS_HOST` with the address or hostname of your VPS. A hostname uses the first resolved address in each available family. Allow only trusted test clients on TCP 39001 and press Ctrl+C to stop the server when finished.

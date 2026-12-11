@@ -16,14 +16,14 @@ PingFlow TCP 是一款轻量级端到端网络质量测评工具，面向自己�
 
 ## 一键运行
 
-Linux 或 macOS，使用 Bash 或 Zsh，需要 Python 3.8+ 和 curl。
+Linux 或 macOS，使用 Bash 或 Zsh，需要 Python 3.8+ 和 curl。以下命令使用固定的 jsDelivr 入口。
 
 ```bash
 # 在 VPS 上运行
-bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -s
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -s
 
 # 在自己的设备上运行
-bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -c VPS_HOST
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -c VPS_HOST
 ```
 
 把 `VPS_HOST` 换成 VPS 的域名或 IP。域名默认测试解析到的 IPv4 和 IPv6，各取一个地址。TCP 39001 仅向可信测试客户端开放，测完按 Ctrl+C 停止服务。

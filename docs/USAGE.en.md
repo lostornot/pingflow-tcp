@@ -4,17 +4,17 @@
 
 ## Alternative launchers
 
-Use the pinned jsDelivr launcher when GitHub Raw is slow. Use the first pair in Bash or Zsh and the second in fish or POSIX sh.
+If jsDelivr is unavailable, use the GitHub Raw launcher in Bash or Zsh.
 
 ```bash
 # VPS
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -s
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -s
 
 # Client
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -c VPS_IP
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -c VPS_IP
 ```
 
-In fish or POSIX sh, pipe the launcher to sh.
+In fish or POSIX sh, pipe the pinned jsDelivr launcher to sh.
 
 ```sh
 # VPS
