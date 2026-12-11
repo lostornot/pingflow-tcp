@@ -231,7 +231,7 @@ HTML 和 SVG 在客户端遮住目标地址的后半部分，例如 `203.0.*.*` 
 
 自建分享服务可把地址和令牌保存到 `~/.config/pingflow/share.json`，也可以用 `PINGFLOW_UPLOAD_URL` 或 `--upload-url URL` 配合 `PINGFLOW_UPLOAD_TOKEN`。[Cloudflare Workers＋R2 后端配置](../sharing/cloudflare/README.md)
 
-打开在线报告，点击 **复制为 NodeSeek 格式**，把 Markdown 粘贴进 NodeSeek 发帖编辑器。每个已测的 IP 协议栈占一个图片标签页，正文末尾附完整报告链接。双栈域名默认生成包含两种地址族的同一份报告。
+打开在线报告，点击 **复制为 NodeSeek 格式**，把 Markdown 粘贴进 NodeSeek 发帖编辑器。IPv4 和 IPv6 各有一个中文图片标签页，正文末尾附同一份完整报告的链接。执行 `--full` 或 `--speed` 时，分享图也会显示双向带宽、UDP 丢包与抖动、负载 RTT 和相对空载变化。在线与离线报告默认中文，点 **EN** 可切换网页语言。
 
 ## 如何解读
 

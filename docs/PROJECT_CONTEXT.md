@@ -195,6 +195,14 @@ Version `v0.2.0` includes:
 - Hosted V2 reports default to Chinese. EN switches the current view, and
   both share buttons copy the report URL without display preferences.
 
+## Version v0.6.2
+
+- Online HTML, offline HTML and static SVG reports default to Chinese. The
+  interactive HTML reports retain the EN language toggle.
+- NodeSeek uses one Chinese image tab per available IP family. Each chart
+  includes available upload and download throughput, UDP quality, and loaded
+  RTT percentiles with the percentage change from idle.
+
 ## Possible next steps
 
 - Consider a system service installer only if persistent server operation

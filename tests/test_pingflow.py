@@ -231,7 +231,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
             self.assertNotIn(label, report)
             self.assertNotIn("127.0.0.1", report)
             self.assertIn("127.0.*.* / IPv4 / 32 B", report)
-            self.assertIn("Download SVG", report)
+            self.assertIn("下载 SVG", report)
             compare = os.path.join(directory, "compare.html")
             subprocess.run([sys.executable, PINGFLOW, "--report", raw, raw, "--html", compare], check=True, timeout=10)
             with open(compare, encoding="utf-8") as file:
@@ -321,7 +321,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.6.1")
+        self.assertEqual(completed.stdout.strip(), "PingFlow 0.6.2")
 
     def test_default_client_enables_both_payloads_and_reports(self):
         module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
@@ -395,6 +395,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
                 svg = file.read()
             self.assertNotIn("127.0.0.1", svg)
             self.assertIn("127.0.*.*", svg)
+            self.assertIn("请求—响应延迟（ms）", svg)
             chart = ElementTree.fromstring(svg)
             self.assertEqual(len(chart.findall("{http://www.w3.org/2000/svg}path")), 4)
             with open(os.path.join(bundle, "samples.csv"), encoding="utf-8", newline="") as file:
@@ -711,7 +712,7 @@ class InstallerTests(unittest.TestCase):
                 timeout=10,
             )
             self.assertEqual(from_stdin.returncode, 0, from_stdin.stderr)
-            self.assertEqual(from_stdin.stdout.strip(), "PingFlow 0.6.1")
+            self.assertEqual(from_stdin.stdout.strip(), "PingFlow 0.6.2")
 
             bash = shutil.which("bash")
             if bash:
@@ -727,7 +728,7 @@ class InstallerTests(unittest.TestCase):
                     timeout=10,
                 )
                 self.assertEqual(from_bash.returncode, 0, from_bash.stderr)
-                self.assertEqual(from_bash.stdout.strip(), "PingFlow 0.6.1")
+                self.assertEqual(from_bash.stdout.strip(), "PingFlow 0.6.2")
 
     @unittest.skipUnless(shutil.which("curl"), "curl is unavailable")
     def test_run_mode_from_stdin(self):
@@ -756,7 +757,7 @@ class InstallerTests(unittest.TestCase):
             )
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(completed.stdout.strip(), "PingFlow 0.6.1")
+        self.assertEqual(completed.stdout.strip(), "PingFlow 0.6.2")
 
 
 if __name__ == "__main__":

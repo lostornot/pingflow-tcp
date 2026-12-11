@@ -140,7 +140,7 @@ The built-in report service needs no account or upload token. The interactive cl
 
 To use a private report service, save its endpoint and token in `~/.config/pingflow/share.json` or provide `PINGFLOW_UPLOAD_URL` or `--upload-url URL` with `PINGFLOW_UPLOAD_TOKEN`. [Self-hosting instructions](../sharing/cloudflare/README.md)
 
-On the hosted report, choose **复制为 NodeSeek 格式** and paste into the NodeSeek post editor. The Markdown embeds a chart in a tab for each available IP family and links to the full report. A dual-stack hostname automatically supplies both families to the same report.
+On the hosted report, choose **复制为 NodeSeek 格式** (**Copy for NodeSeek**) and paste into the NodeSeek post editor. IPv4 and IPv6 each have a Chinese chart tab linked to the same report. With `--full` or `--speed`, the charts include upload and download throughput, UDP loss and jitter, and loaded RTT with changes from idle. Hosted and offline reports open in Chinese. Select **EN** to switch the page to English.
 
 ## Measurement methodology and limitations
 

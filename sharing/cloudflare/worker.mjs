@@ -50,6 +50,15 @@ function chartFromReport(html, family) {
   if (!svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"') || !svg.endsWith("</svg>")) return null;
   // Share uploads contain HTML. Expose only the static chart markup as an image.
   if (svg.replace(chartTag, "").includes("<") || /(?:fill|stroke)="(?!#[0-9a-f]{6}"|none")/i.test(svg)) return null;
+  const measurements = html.match(/<script id="data" type="application\/json">([\s\S]*?)<\/script>/);
+  if (measurements) {
+    try {
+      const report = publicReport(JSON.parse(measurements[1]));
+      return publicChart(report, family === "ipv4" ? "IPv4" : "IPv6") ?? svg;
+    } catch {
+      // Older uploads may contain a chart without V2 measurement data.
+    }
+  }
   return svg;
 }
 

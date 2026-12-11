@@ -18,11 +18,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/
 
 把 `VPS_HOST` 换成 VPS 的域名或 IP。域名默认测试解析到的 IPv4 和 IPv6，各取一个地址。TCP 39001 仅向可信测试客户端开放，测完按 Ctrl+C 停止服务。
 
-开测前的 `[Y/n]` 提示默认选择上传。回车或输入 `y`，测完会生成一份脱敏在线报告。输入 `n` 则仅在本机测试。在线分享无需账号，可一键复制为 NodeSeek 格式。
+开测前的 `[Y/n]` 提示默认选择上传。回车或输入 `y`，测完会生成一份脱敏在线报告。输入 `n` 则仅在本机测试。报告默认中文，网页可切换 EN。在线分享无需账号，可一键复制为 NodeSeek 格式，IPv4 和 IPv6 各有一张中文图。
 
 ## V2 示例报告
 
 [打开双栈在线报告](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb) · 本机回环 `--full` 实测
+
+NodeSeek 分享图 · [IPv4](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb/ipv4.svg) · [IPv6](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb/ipv6.svg)
 
 ### 延迟与重传
 

@@ -2,7 +2,11 @@ import template from "./report-template.mjs";
 
 const families = ["IPv4", "IPv6"];
 const colors = ["#006c66", "#3d51aa", "#8f3974", "#78520e", "#3f742c", "#62409d"];
-const transportRows = [["TCP single stream", "tcp"], ["TCP 8 streams", "tcp"], ["UDP", "udp"]];
+const transportRows = [
+  ["TCP single stream", "tcp", "TCP 单流（1 路）"],
+  ["TCP 8 streams", "tcp", "TCP 多流（8 路）"],
+  ["UDP", "udp", "UDP"],
+];
 const percentiles = ["median", "p95", "p99"];
 const directions = ["upload", "download"];
 const targetPattern = /^(?:[\p{L}\p{N} _-]{1,50} · )?(?:(?:\d{1,3}\.){2}\*\.\*|(?:[\da-f]{1,4}:){2}\*(?::\*){5}|Target \d{1,3})(?: \(\d{1,3}\))?$/u;
@@ -98,7 +102,8 @@ export function publicHtml(report) {
 }
 
 const xml = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-const metric = (value, suffix = "") => value == null ? "n/a" : Number(value.toPrecision(4)).toString() + suffix;
+const metric = (value, suffix = "") => value == null ? "无数据" : Number(value.toPrecision(4)).toString() + suffix;
+const targetInChinese = label => label.replace(/(^| · )Target(?= (?:\d+ \/|\/))/, "$1目标");
 
 export function publicChart(report, family) {
   if (!hasFamily(report, family)) return null;
@@ -106,13 +111,14 @@ export function publicChart(report, family) {
   const bandwidth = report.bandwidth.filter(item => item.family === family);
   const parts = [];
   const text = (value, x, y, size = 15) => parts.push(`<text x="${x}" y="${y}" font-size="${size}">${xml(value)}</text>`);
-  text(`PingFlow TCP · ${family}`, 42, 45, 29);
+  const title = `PingFlow TCP 网络质量报告 · ${family}`;
+  text(title, 42, 45, 29);
   let row = 79;
   for (const item of series) {
     const retrans = side => `${metric(item.tcp?.[side]?.retransmissions)} (${metric(item.tcp?.[side]?.retransmission_percent, "%")})`;
     parts.push(`<rect x="42" y="${row - 12}" width="8" height="13" fill="${item.color}"/>`);
-    text(`${item.label} · Median ${metric(item.median, " ms")} · P99 ${metric(item.p99, " ms")}`, 59, row);
-    text(`Retransmissions C/S ${retrans("client")} / ${retrans("server")}`, 59, row + 19, 13);
+    text(`${targetInChinese(item.label)} · 中位延迟 ${metric(item.median, " ms")} · P99 ${metric(item.p99, " ms")}`, 59, row);
+    text(`重传 · 客户端 ${retrans("client")} / 服务端 ${retrans("server")}`, 59, row + 19, 13);
     row += 45;
   }
   if (series.length) {
@@ -126,7 +132,7 @@ export function publicChart(report, family) {
     }
     maxRtt ||= 1;
     end ||= 1;
-    text("Echo RTT (ms)", graph.left, graph.top - 6, 13);
+    text("请求—响应延迟（ms）", graph.left, graph.top - 6, 13);
     for (let i = 0; i <= 4; i++) {
       const y = graph.bottom - (graph.bottom - graph.top) * i / 4;
       parts.push(`<line x1="${graph.left}" x2="${graph.right}" y1="${y}" y2="${y}" stroke="#c4d2cd"/>`);
@@ -151,35 +157,41 @@ export function publicChart(report, family) {
       }
       parts.push(`<path d="${path}" fill="none" stroke="${item.color}" stroke-width="1.6"/>`, markers);
     }
-    text(`0–${metric(end, " s")} · red circles mark observed retransmissions`, graph.left, graph.bottom + 19, 13);
+    text(`0–${metric(end, " 秒")} · 红圈表示观测到的重传`, graph.left, graph.bottom + 19, 13);
     row = graph.bottom + 58;
   }
   for (const item of bandwidth) {
-    text(`${item.label} · Receiver throughput`, 42, row, 18);
-    for (const group of item.groups) {
+    text(`${targetInChinese(item.label)} · 带宽测试（接收端吞吐量）`, 42, row, 18);
+    for (const [groupIndex, group] of item.groups.entries()) {
       row += 30;
-      text(group.label, 42, row);
+      text(transportRows[groupIndex][2], 42, row);
       for (const [index, direction] of directions.entries()) {
         const reading = group[direction], x = 237 + index * 370;
         const bps = reading.receiver_bps;
-        text(`${direction} ${metric(bps == null ? null : bps / 1e6, " Mbps")}`, x, row);
+        text(`${direction === "upload" ? "上传" : "下载"} ${metric(bps == null ? null : bps / 1e6, " Mbps")}`, x, row);
         const quality = group.transport === "udp"
-          ? `Loss ${metric(reading.loss_percent, "%")} · Jitter ${metric(reading.jitter_ms, " ms")}`
-          : `Sender retransmissions ${metric(reading.sender_retransmissions)}`;
+          ? `丢包 ${metric(reading.loss_percent, "%")} · 抖动 ${metric(reading.jitter_ms, " ms")}`
+          : `发送端重传 ${metric(reading.sender_retransmissions)}`;
         text(quality, x, row + 18, 12);
+        const rate = group.transport === "udp" ? reading.target_rate_bps : null;
+        if (rate != null) text(`目标速率 ${metric(rate / 1e6, " Mbps")}`, x, row + 35, 12);
+        const loadRow = row + (rate == null ? 35 : 52);
         const stats = percentiles.map(key => metric(reading.load_rtt.rtt_ms?.[key]));
         if (reading.load_rtt.rtt_ms) {
-          const changes = percentiles.map(key => metric(reading.load_rtt.increase_percent?.[key], "%"));
-          text(`Load RTT M/P95/P99 ${stats.join(" / ")} ms`, x, row + 35, 12);
-          text(`vs idle ${changes.join(" / ")}`, x, row + 52, 12);
+          const changes = percentiles.map(key => {
+            const value = reading.load_rtt.increase_percent?.[key];
+            return (value > 0 ? "+" : "") + metric(value, "%");
+          });
+          text(`负载 RTT（P50/P95/P99）${stats.join(" / ")} ms`, x, loadRow, 12);
+          text(`较空载 ${changes.join(" / ")}`, x, loadRow + 17, 12);
         } else {
-          text("Load RTT n/a", x, row + 35, 12);
+          text("负载 RTT 无数据", x, loadRow, 12);
         }
       }
-      row += 57;
+      row += group.transport === "udp" ? 74 : 57;
     }
     row += 40;
   }
   const height = row + 12;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="980" height="${height}" viewBox="0 0 980 ${height}"><title>PingFlow TCP · ${family}</title><rect width="980" height="${height}" fill="#f8fbfa"/><g font-family="system-ui,sans-serif" fill="#172525">${parts.join("")}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="980" height="${height}" viewBox="0 0 980 ${height}"><title>${title}</title><rect width="980" height="${height}" fill="#f8fbfa"/><g font-family="system-ui,'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif" fill="#172525">${parts.join("")}</g></svg>`;
 }
