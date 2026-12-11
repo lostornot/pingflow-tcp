@@ -31,7 +31,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from xml.etree import ElementTree
 
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 DEFAULT_PORT = 39001
 DEFAULT_PAYLOADS = (32, 1300)
 DEFAULT_DURATION = 20.0
@@ -2051,6 +2051,9 @@ REPORT_HTML = r'''<!doctype html>
   .load-rtt th,.load-rtt td { padding:3px 5px; border-bottom:1px solid var(--line); }
   #nodeseek-share { margin:0; }
   #nodeseek-copy { color:var(--accent); }
+  #share-link-fallback { margin-top:10px; }
+  #share-link-fallback label { font-size:13px; }
+  #share-link-text { display:block; width:100%; max-width:680px; margin-top:4px; padding:7px 9px; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:7px; }
   #nodeseek-text { background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:8px; }
   #failures { color:var(--red); }
   footer { color:var(--muted); font-size:12px; margin-top:26px; padding-top:16px; border-top:1px solid var(--line); }
@@ -2072,6 +2075,10 @@ REPORT_HTML = r'''<!doctype html>
     <div class="brand"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h4l3-7 5 14 3-7h5"/></svg>PingFlow TCP</div>
     <div class="actions"><button id="language" type="button" aria-label="Change language">中文 / EN</button><button id="theme" type="button" aria-label="Change theme">Theme</button><button id="share-link" type="button" hidden>Copy link</button></div>
   </header>
+  <div id="share-link-fallback" hidden>
+    <label id="share-link-label" for="share-link-text">Select the report link to copy it.</label>
+    <input id="share-link-text" type="text" readonly>
+  </div>
   <div class="heading"><h1 id="report-title">Network quality report</h1>
   <p id="timeline-note">Persistent request/response RTT, aligned by elapsed time since the start of each test run.</p></div>
   <div id="nodeseek-share" hidden>
@@ -2100,7 +2107,7 @@ REPORT_HTML = r'''<!doctype html>
     <div id="speed-targets"></div>
   </section>
   <ul id="failures" hidden></ul>
-  <footer><a href="https://github.com/lostornot/pingflow-tcp" target="_blank" rel="noopener noreferrer">PingFlow TCP · GitHub</a> <span id="footer-note"> · End-to-end measurement, not a carrier-wide benchmark.</span></footer>
+  <footer><a href="https://github.com/lostornot/pingflow-tcp" rel="noreferrer">PingFlow TCP · GitHub</a> <span id="footer-note"> · End-to-end measurement, not a carrier-wide benchmark.</span></footer>
 </main>
 <!-- previews -->
 <script id="data" type="application/json"><!-- data --></script>
@@ -2117,16 +2124,35 @@ const language = prefs.get("lang") || ((navigator.language || "").toLowerCase().
 const zh = language === "zh";
 const t = (en, cn) => zh ? cn : en;
 document.documentElement.lang = zh ? "zh-CN" : "en";
-const dark = prefs.get("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-document.documentElement.dataset.theme = dark;
-const setPreference = (key, value) => { prefs.set(key, value); location.hash = prefs.toString(); location.reload(); };
+const preferredTheme = prefs.get("theme");
+let theme = ["light", "dark"].includes(preferredTheme)
+  ? preferredTheme : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+const setPreference = (key, value) => { prefs.set(key, value); location.hash = prefs.toString(); };
 document.getElementById("language").textContent = zh ? "EN" : "中文";
 document.getElementById("language").setAttribute("aria-label", t("Switch to Chinese", "切换到英文"));
-document.getElementById("language").addEventListener("click", () => setPreference("lang", zh ? "en" : "zh"));
-document.getElementById("theme").textContent = dark === "dark" ? t("Light", "浅色") : t("Dark", "深色");
-document.getElementById("theme").addEventListener("click", () => setPreference("theme", dark === "dark" ? "light" : "dark"));
-const css = getComputedStyle(document.documentElement);
-const paper = css.getPropertyValue("--surface").trim(), ink = css.getPropertyValue("--ink").trim(), grid = css.getPropertyValue("--chart-grid").trim(), red = css.getPropertyValue("--red").trim();
+document.getElementById("language").addEventListener("click", () => {
+  setPreference("lang", zh ? "en" : "zh");
+  location.reload();
+});
+const themeButton = document.getElementById("theme");
+function applyTheme() {
+  document.documentElement.dataset.theme = theme;
+  const light = theme === "dark";
+  themeButton.textContent = light ? t("Light", "浅色") : t("Dark", "深色");
+  themeButton.setAttribute("aria-label", light ? t("Switch to light theme", "切换到浅色")
+    : t("Switch to dark theme", "切换到深色"));
+}
+applyTheme();
+themeButton.addEventListener("click", () => {
+  theme = theme === "dark" ? "light" : "dark";
+  setPreference("theme", theme);
+  applyTheme();
+  if (!speedOnly) {
+    const selectedTime = cursor;
+    draw();
+    if (selectedTime != null) inspect(selectedTime);
+  }
+});
 const textId = (id, en, cn) => document.getElementById(id).textContent = t(en, cn);
 textId("report-title", "Network quality report", "网络质量报告");
 textId("summary-title", "Connection summary", "连接质量概览");
@@ -2144,10 +2170,18 @@ const shareLink = document.getElementById("share-link");
 if (document.getElementById("nodeseek-share").dataset.hosted === "true") {
   shareLink.hidden = false;
   shareLink.textContent = t("Copy link", "复制链接");
+  textId("share-link-label", "Select the report link to copy it.", "请选择并复制报告链接。");
   shareLink.addEventListener("click", async () => {
-    const url = new URL(location.href); url.hash = url.search = "";
-    try { await navigator.clipboard.writeText(url.href); shareLink.textContent = t("Copied", "已复制"); }
-    catch { window.prompt(t("Copy report URL", "复制报告链接"), url.href); }
+    const url = new URL(location.href);
+    url.hash = url.search = "";
+    const fallback = document.getElementById("share-link-fallback");
+    const input = document.getElementById("share-link-text");
+    input.value = url.href;
+    fallback.hidden = false;
+    const copied = await copySelectedText(input);
+    fallback.hidden = copied;
+    shareLink.textContent = copied ? t("Copied", "已复制") : t("Copy link", "复制链接");
+    if (copied) shareLink.focus();
   });
 }
 
@@ -2168,6 +2202,20 @@ function tag(parent, name, text, attributes = {}) {
   return node;
 }
 
+async function copySelectedText(input) {
+  input.focus();
+  input.select();
+  try {
+    if (document.execCommand("copy")) return true;
+  } catch {}
+  try {
+    await navigator.clipboard.writeText(input.value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const timelineNote = document.getElementById("timeline-note");
 timelineNote.textContent = t("Persistent TCP request/response RTT, aligned by elapsed time.", "持久 TCP 连接的请求—响应延迟，按测试经过时间对齐。");
 const nodeSeekShare = document.getElementById("nodeseek-share");
@@ -2185,15 +2233,7 @@ if (nodeSeekShare.dataset.hosted === "true" && families.length) {
     const status = document.getElementById("nodeseek-status");
     text.value = `:::: tabs\n${tabs.join("\n\n")}\n::::\n\n报告链接：${reportUrl.href}`;
     text.hidden = false;
-    text.focus();
-    text.select();
-    let copied = document.execCommand("copy");
-    if (!copied) {
-      try {
-        await navigator.clipboard.writeText(text.value);
-        copied = true;
-      } catch {}
-    }
+    const copied = await copySelectedText(text);
     status.textContent = copied ? "已复制，可粘贴到 NodeSeek。" : "请复制下面的 Markdown。";
   });
 }
@@ -2291,6 +2331,9 @@ function indexAt(samples, time) {
 }
 
 function draw() {
+  const colors = getComputedStyle(document.documentElement);
+  const [paper, ink, grid, red] = ["--surface", "--ink", "--chart-grid", "--red"]
+    .map(name => colors.getPropertyValue(name).trim());
   const width = Math.max(280, Math.round(chart.clientWidth));
   const stacked = width < 580;
   const textWidth = stacked ? 132 : 164;
