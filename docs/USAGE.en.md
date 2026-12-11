@@ -23,7 +23,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/
 bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) --ssh USER@VPS_HOST
 ```
 
-`--probe` measures TCP connect and HTTP/TLS Keep-Alive RTT from the current device to public endpoints. Its report shows client-side TCP statistics. `--ssh` requires working SSH access and a direct connection from the client to the PingFlow test port. Temporarily allow TCP 39001 for the test client. For `--full`, also allow the configured iperf3 port over TCP and UDP. Remove the temporary firewall rules after testing.
+`--probe` defaults to five TCP connects per address for China Telecom, Unicom and Mobile across Beijing, Shanghai, Guangdong, Hubei, Sichuan, Shaanxi and Liaoning (IPv4/IPv6). The public [TcpQuality](https://github.com/ibsgss/TcpQuality) getNodes inventory supplies fixed IPs and ports; no HTTP requests are sent. Reports show P50/P95/P99 and successful attempts, not IP packet loss, persistent-flow RTT or bandwidth. Use `--regions bj,sh,gd` or `--regions all`, `-4/-6`, and `--count` to customize. `--targets https://example.com` retains custom HTTP/TLS Keep-Alive probing with client-only TCP telemetry. `--ssh` requires working SSH access and a direct connection from the client to the PingFlow test port. Temporarily allow TCP 39001 for the test client. For `--full`, also allow the configured iperf3 port over TCP and UDP. Remove the temporary firewall rules after testing.
 
 ## What PingFlow measures
 
