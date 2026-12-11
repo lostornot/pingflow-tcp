@@ -56,7 +56,48 @@ function stage(record) {
   };
 }
 
+const domesticRegions = ["北京","天津","河北","山西","内蒙古","辽宁","吉林","黑龙江","上海","江苏","浙江","安徽","福建","江西","山东","河南","湖北","湖南","广东","广西","海南","重庆","四川","贵州","云南","西藏","陕西","甘肃","青海","宁夏","新疆"];
+const domesticCarriers = ["电信", "联通", "移动"];
+
+function domesticReport(input) {
+  if (!Array.isArray(input.series) || !input.series.length || input.series.length > 186 ||
+      !Array.isArray(input.bandwidth) || input.bandwidth.length) throw new Error("invalid domestic report");
+  const seen = new Set();
+  const series = input.series.map(item => {
+    const [family, target] = identity(item);
+    const {region, carrier} = item;
+    if (item.measurement_type !== "tcp_connect" || !domesticRegions.includes(region) ||
+        !domesticCarriers.includes(carrier)) throw new Error("invalid domestic node");
+    const key = region + "|" + carrier + "|" + family;
+    if (seen.has(key)) throw new Error("duplicate domestic node");
+    seen.add(key);
+    const attempted = numeric(item.attempted), completed = numeric(item.completed);
+    if (!Number.isInteger(attempted) || attempted < 1 || attempted > 30 ||
+        !Number.isInteger(completed) || completed < 0 || completed > attempted ||
+        !Array.isArray(item.samples) || item.samples.length !== attempted) throw new Error("invalid domestic samples");
+    const points = samples(item.samples).map(point => ({
+      rtt_ms: point.rtt_ms, started_s: point.started_s, ended_s: point.ended_s,
+      connection: point.connection, outcome: point.outcome, tcp: null
+    }));
+    if (points.filter(p => p.outcome === "success" && p.rtt_ms != null).length !== completed ||
+        points.some(p => (p.rtt_ms != null) !== (p.outcome === "success"))) throw new Error("invalid domestic sample outcomes");
+    const values = points.filter(p => p.rtt_ms != null).map(p => p.rtt_ms).sort((a,b) => a-b);
+    const quantile = fraction => {
+      if (!values.length) return null;
+      const index = (values.length-1)*fraction, low = Math.floor(index), high = Math.ceil(index);
+      return Math.round((values[low]+(values[high]-values[low])*(index-low))*1000)/1000;
+    };
+    // Compute from the actual bounded samples instead of trusting summary fields.
+    return {measurement_type:"tcp_connect", region, carrier, family,
+      label:`${region} ${carrier} / ${family}`, target,
+      attempted, completed, median:quantile(.5), p95:quantile(.95), p99:quantile(.99),
+      connect:quantile(.5), samples:points};
+  });
+  return {measurement_type:"tcp_connect", series, bandwidth:[], failures:[]};
+}
+
 export function publicReport(input) {
+  if (input?.measurement_type === "tcp_connect") return domesticReport(input);
   if (!Array.isArray(input?.series) || input.series.length > 80 ||
       !Array.isArray(input?.bandwidth) || input.bandwidth.length > 40) throw new Error("invalid report");
   const series = input.series.map((item, index) => {
@@ -113,10 +154,38 @@ const xml = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt
 const metric = (value, suffix = "") => value == null ? "无数据" : Number(value.toPrecision(4)).toString() + suffix;
 const targetInChinese = label => label.replace(/(^| · )Target(?= (?:\d+ \/|\/))/, "$1目标");
 
+function domesticChart(report, family) {
+  const series = report.series.filter(item => item.family === family);
+  const regions = [...new Set(series.map(item => item.region))];
+  const width = 980, left = 42, top = 130, rowHeight = 62, height = top + regions.length * rowHeight + 70;
+  const parts = [];
+  const text = (value,x,y,size=14,fill="#172525",weight=400) =>
+    parts.push(`<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" font-weight="${weight}">${xml(value)}</text>`);
+  text("PingFlow TCP · 国内三网 TCP 建连探测 · " + family,left,44,26,"#172525",700);
+  text("每格：P50 / P95 / P99（ms） · 建连成功次数 / 尝试次数",left,73,15,"#465b57");
+  text("地区",left,111,16,"#172525",700);
+  domesticCarriers.forEach((carrier,i)=>text(carrier,155+i*270,111,16,"#172525",700));
+  for (const [index,region] of regions.entries()) {
+    const y = top + index * rowHeight;
+    parts.push(`<rect x="28" y="${y-10}" width="924" height="60" rx="6" fill="${index%2?"#f1f5f8":"#ffffff"}"/>`);
+    text(region,left,y+22,16,"#172525",600);
+    domesticCarriers.forEach((carrier,i)=>{
+      const item = series.find(s=>s.region===region && s.carrier===carrier), x=155+i*270;
+      if (!item) { text("未提供",x,y+22,14,"#65758b"); return; }
+      const success = item.completed === item.attempted;
+      text(item.completed ? [item.median,item.p95,item.p99].map(v=>metric(v)).join(" / ") : "不可达",x,y+16,17,item.completed?"#172525":"#b03023",600);
+      text(`成功 ${item.completed}/${item.attempted}`,x,y+38,13,success?"#08775b":"#a14a14");
+    });
+  }
+  text("节点来源：TcpQuality getNodes · 仅建连探测，不代表 TCP 长连接、丢包率或运营商整体质量。",left,height-23,12,"#465b57");
+  return `<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><title>国内三网 TCP 建连探测 · ${family}</title><rect width="${width}" height="${height}" fill="#f8fbfa"/><g font-family="system-ui,'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif">${parts.join("")}</g></svg>`;
+}
+
 export function publicChart(report, family) {
   if (!hasFamily(report, family)) return null;
   const series = report.series.filter(item => item.family === family);
   const bandwidth = report.bandwidth.filter(item => item.family === family);
+  if (report.measurement_type === "tcp_connect") return domesticChart(report, family);
   const parts = [];
   const text = (value, x, y, size = 15) => parts.push(`<text x="${x}" y="${y}" font-size="${size}">${xml(value)}</text>`);
   const isKeepAlive = report.measurement_type === "http_keepalive" ||
