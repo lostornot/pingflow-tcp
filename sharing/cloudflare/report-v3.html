@@ -1389,9 +1389,18 @@ const textId = (id, en, cn) => {
   if (el) el.textContent = t(en, cn);
 };
 
-textId("report-title", "Network Quality Report", "网络质量报告");
+const isKeepAlive = data.measurement_type === "http_keepalive"
+  || (data.series.length > 0 && data.series.every(s => s.measurement_type === "http_keepalive" || /^HTTP Keep-Alive\b/.test(s.label || "")));
+
+textId("report-title",
+  isKeepAlive ? "Network Quality Report · HTTP Keep-Alive" : "Network Quality Report",
+  isKeepAlive ? "网络质量报告 · HTTP Keep-Alive 单机探测" : "网络质量报告"
+);
 textId("summary-title", "Connection Quality Overview", "连接质量概览");
-textId("timeline", "Latency & Retransmissions", "延迟与重传时间序列");
+textId("timeline",
+  isKeepAlive ? "HTTP Keep-Alive Latency & Client Retransmissions" : "Latency & Retransmissions",
+  isKeepAlive ? "HTTP Keep-Alive 延迟与客户端重传" : "延迟与重传时间序列"
+);
 textId("timeline-sub", "Toggle cards above to isolate runs. Scroll to zoom or inspect with pointer / arrow keys.", "点击上方卡片开关单条曲线，支持滚轮缩放及鼠标/方向键查看样本。");
 textId("scale-linear", "Linear", "线性");
 textId("scale-log", "Log", "对数");
@@ -1404,8 +1413,12 @@ textId("throughput-heading", "Bandwidth · Upload / Download", "带宽测试 · 
 textId("bandwidth-sub", "Receiver throughput (Mbps) and latency under load (bufferbloat)", "接收端吞吐量（Mbps）与负载延迟（Bufferbloat）变化");
 textId("footer-note", "End-to-end measurement, not a carrier-wide benchmark.", "端到端实测，不代表运营商整体质量。");
 textId("quality-notes",
-  "Red rings indicate observed TCP retransmissions. Server snapshots span adjacent intervals, so nearby events do not prove the cause of a delay spike.",
-  "红圈表示观测到的 TCP 重传。服务端快照覆盖相邻采样间隔；重传与延迟尖峰同时出现，并不直接证明因果关系。"
+  isKeepAlive
+    ? "Red rings indicate client-side TCP retransmissions only. Single-host HTTP Keep-Alive probes cannot observe remote server TCP_INFO."
+    : "Red rings indicate observed TCP retransmissions. Server snapshots span adjacent intervals, so nearby events do not prove the cause of a delay spike.",
+  isKeepAlive
+    ? "红圈仅表示客户端侧观测到的 TCP 重传。单机 HTTP Keep-Alive 探测无法获取远端服务端的 TCP 重传统计。"
+    : "红圈表示观测到的 TCP 重传。服务端快照覆盖相邻采样间隔；重传与延迟尖峰同时出现，并不直接证明因果关系。"
 );
 chart.setAttribute("aria-label", t("Latency and retransmissions over time. Use arrow keys to inspect.", "延迟与重传时间序列。使用方向键查看样本。"));
 
@@ -1520,6 +1533,11 @@ if (speedOnly) {
     "Upload and download throughput measured separately alongside loaded RTT.",
     "上传与下载吞吐量分别测量，并同步记录负载状态下的延迟变化。"
   );
+} else if (isKeepAlive) {
+  timelineNote.textContent = t(
+    "Single-host HTTP/TLS Keep-Alive request-response RTT against public endpoints (client-side TCP telemetry only; remote server stats unavailable).",
+    "单机 HTTP/TLS Keep-Alive 公共节点探测（仅含客户端侧 TCP 统计，无法获取远端服务端重传数据）。"
+  );
 } else {
   timelineNote.textContent = t(
     "Persistent TCP request-response RTT aligned by elapsed time, separating handshake from established flow.",
@@ -1539,6 +1557,11 @@ for (const fam of presentFamilies) {
   const pill = tag(metaPills, "span", null, {class: "pill"});
   tag(pill, "span", null, {class: "pill-dot good"});
   tag(pill, "span", t("Target IPs masked", "目标 IP 已脱敏"));
+}
+if (isKeepAlive) {
+  const pill = tag(metaPills, "span", null, {class: "pill"});
+  tag(pill, "span", null, {class: "pill-dot warn"});
+  tag(pill, "span", t("HTTP Keep-Alive · Client-only TCP", "HTTP Keep-Alive · 仅客户端侧统计"));
 }
 if (data.series.some(item => item.decimated)) {
   const pill = tag(metaPills, "span", null, {class: "pill"});
@@ -1580,11 +1603,15 @@ if (data.series.length) {
     worstP99 ? localLabel(worstP99.label) : ""
   );
   addKpi(
-    t("Observed Retransmissions", "观测到的 TCP 重传"),
+    isKeepAlive ? t("Client-Side Retransmissions", "客户端侧 TCP 重传") : t("Observed Retransmissions", "观测到的 TCP 重传"),
     hasRetransData ? display(totalRetrans) : t("n/a", "无数据"),
-    t("Client + Server total", "客户端与服务端合计"),
-    hasRetransData ? (totalRetrans === 0 ? t("Clean", "零重传") : t("Detected", "有重传")) : null,
-    totalRetrans === 0 ? "good" : "bad"
+    isKeepAlive ? t("Client only (remote server N/A)", "仅客户端侧（远端服务端不可观测）") : t("Client + Server total", "客户端与服务端合计"),
+    hasRetransData
+      ? (totalRetrans === 0
+        ? (isKeepAlive ? t("Client 0 (Server N/A)", "客户端零重传（远端未知）") : t("Clean", "零重传"))
+        : t("Detected", "有重传"))
+      : null,
+    totalRetrans === 0 ? (isKeepAlive ? "warn" : "good") : "bad"
   );
 }
 
@@ -1688,9 +1715,13 @@ for (const item of data.series) {
   tag(rLabel, "span", null, {class: `pill-dot ${anyRetrans ? "red" : "good"}`});
   tag(rLabel, "span", t("Retrans.", "重传"));
 
+  const itemKeepAlive = isKeepAlive || item.measurement_type === "http_keepalive";
   const sides = ["client", "server"].map(side => {
     const stats = item.tcp?.[side];
     const sideName = side === "client" ? t("C", "客") : t("S", "服");
+    if (side === "server" && itemKeepAlive && stats?.retransmissions == null) {
+      return `${sideName}: ${t("unavailable", "不可观测")}`;
+    }
     if (stats?.retransmissions == null) return `${sideName}: ${t("n/a", "无")}`;
     const partial = stats.observed_samples < item.attempted ? ` [${stats.observed_samples}/${item.attempted}]` : "";
     return `${sideName}: ${retransmission(stats.retransmissions, stats.retransmission_percent)}${partial}`;
