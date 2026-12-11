@@ -29,24 +29,24 @@ bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/
 <details>
 <summary>jsDelivr 加速入口和 fish 用法</summary>
 
-GitHub Raw 下载较慢时可用 jsDelivr 的 v0.6.0 固定入口。
+GitHub Raw 下载较慢时可用 jsDelivr 的 v0.6.1 固定入口。
 
 ```bash
 # VPS
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@0883644/i) -s
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@58b8599/i) -s
 
 # 客户端
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@0883644/i) -c VPS_IP
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@58b8599/i) -c VPS_IP
 ```
 
 使用 fish 或 POSIX sh 时，可以把入口脚本传给 sh。
 
 ```sh
 # VPS
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@0883644/i | sh -s -- -s
+curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@58b8599/i | sh -s -- -s
 
 # 客户端
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@0883644/i | sh -s -- -c VPS_IP
+curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@58b8599/i | sh -s -- -c VPS_IP
 ```
 
 </details>
@@ -67,7 +67,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@0883644/i | sh -s 
 
 ## 示例报告
 
-[**打开双栈在线示例报告**](https://pingflow-reports.applehelpinca-asr.workers.dev/r/4dba8471-560d-490c-986d-74396440631c)。这是用 `pingflow -c localhost` 实测生成的回环报告，包含 IPv4 和 IPv6，并可直接试用 **「复制为 NodeSeek 格式」**。
+[**打开双栈在线示例报告**](https://pingflow-reports.applehelpinca-asr.workers.dev/r/4dba8471-560d-490c-986d-74396440631c)。这是用 `pingflow -c localhost` 实测生成的回环报告，包含 IPv4 和 IPv6，支持中英文切换、深浅色主题和 **「复制为 NodeSeek 格式」**。
 
 <details>
 <summary>预览 IPv4 和 IPv6 图表</summary>
