@@ -1,0 +1,2211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>PingFlow TCP · 网络质量报告</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f4f6f9;
+    --bg-accent: radial-gradient(900px 320px at 12% -10%, rgba(14, 165, 233, 0.08), transparent 65%),
+                 radial-gradient(700px 280px at 88% -12%, rgba(99, 102, 241, 0.07), transparent 65%);
+    --surface: #ffffff;
+    --surface-2: #f8fafc;
+    --surface-3: #f1f5f9;
+    --ink: #0f172a;
+    --ink-2: #334155;
+    --muted: #64748b;
+    --line: #e2e8f0;
+    --line-strong: #cbd5e1;
+    --accent: #0284c7;
+    --accent-soft: rgba(2, 132, 199, 0.1);
+    --accent-hover: #0369a1;
+    --track: #e2e8f0;
+    --chart-grid: #e2e8f0;
+    --chart-axis: #94a3b8;
+    --upload: #0d9488;
+    --upload-soft: rgba(13, 148, 136, 0.11);
+    --download: #4f46e5;
+    --download-soft: rgba(79, 70, 229, 0.11);
+    --good: #059669;
+    --good-soft: rgba(5, 150, 105, 0.11);
+    --warn: #d97706;
+    --warn-soft: rgba(217, 119, 6, 0.12);
+    --red: #dc2626;
+    --red-soft: rgba(220, 38, 38, 0.1);
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
+    --shadow-md: 0 8px 24px -6px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0b101b;
+    --bg-accent: radial-gradient(900px 360px at 14% -10%, rgba(56, 189, 248, 0.11), transparent 65%),
+                 radial-gradient(760px 300px at 88% -12%, rgba(129, 140, 248, 0.1), transparent 65%);
+    --surface: #111827;
+    --surface-2: #162033;
+    --surface-3: #1e293b;
+    --ink: #f1f5f9;
+    --ink-2: #cbd5e1;
+    --muted: #94a3b8;
+    --line: rgba(148, 163, 184, 0.16);
+    --line-strong: rgba(148, 163, 184, 0.28);
+    --accent: #38bdf8;
+    --accent-soft: rgba(56, 189, 248, 0.14);
+    --accent-hover: #7dd3fc;
+    --track: #1e293b;
+    --chart-grid: rgba(148, 163, 184, 0.14);
+    --chart-axis: #64748b;
+    --upload: #2dd4bf;
+    --upload-soft: rgba(45, 212, 191, 0.14);
+    --download: #818cf8;
+    --download-soft: rgba(129, 140, 248, 0.16);
+    --good: #34d399;
+    --good-soft: rgba(52, 211, 153, 0.14);
+    --warn: #fbbf24;
+    --warn-soft: rgba(251, 191, 36, 0.15);
+    --red: #f87171;
+    --red-soft: rgba(248, 113, 113, 0.15);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+    --shadow-md: 0 12px 28px -8px rgba(0, 0, 0, 0.55);
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg);
+    background-image: var(--bg-accent);
+    background-repeat: no-repeat;
+    color: var(--ink);
+    font: 14px/1.55 var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button, input, textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: var(--radius-sm);
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.25;
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    white-space: nowrap;
+  }
+
+  button:hover:not(:disabled) {
+    border-color: var(--line-strong);
+    background: var(--surface-2);
+  }
+
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  button.btn-accent {
+    border-color: transparent;
+    background: var(--accent);
+    color: #ffffff;
+  }
+
+  :root[data-theme="dark"] button.btn-accent {
+    color: #082f49;
+    font-weight: 600;
+  }
+
+  button.btn-accent:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
+
+  button.btn-soft {
+    border-color: transparent;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  button.btn-soft:hover:not(:disabled) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  button.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  button:focus-visible, input:focus-visible, textarea:focus-visible, svg:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .shell {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 clamp(14px, 3.2vw, 32px) 48px;
+  }
+
+  /* Masthead */
+  .masthead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, var(--accent), var(--download));
+    color: #ffffff;
+    box-shadow: var(--shadow-sm);
+    flex: none;
+  }
+
+  .brand-text {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .brand-name {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: var(--ink);
+  }
+
+  .brand-badge {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    color: var(--muted);
+    border: 1px solid var(--line);
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .icon-sm {
+    width: 15px;
+    height: 15px;
+    flex: none;
+  }
+
+  /* Share link fallback & NodeSeek drawer */
+  .drawer {
+    margin-top: 14px;
+    padding: 14px 16px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .drawer-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .drawer-status {
+    font-size: 12.5px;
+    color: var(--good);
+    font-weight: 500;
+  }
+
+  #share-link-text,
+  #nodeseek-text {
+    display: block;
+    width: 100%;
+    margin-top: 10px;
+    padding: 9px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  #nodeseek-text {
+    min-height: 8.5em;
+    resize: vertical;
+  }
+
+  /* Hero */
+  .hero {
+    padding: 26px 0 20px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px 24px;
+    flex-wrap: wrap;
+  }
+
+  .hero-copy {
+    min-width: 0;
+    flex: 1 1 360px;
+  }
+
+  h1 {
+    margin: 0 0 6px;
+    font-size: clamp(24px, 3.4vw, 34px);
+    font-weight: 750;
+    letter-spacing: -0.035em;
+    line-height: 1.15;
+    color: var(--ink);
+  }
+
+  .hero-subtitle {
+    margin: 0;
+    font-size: 14px;
+    color: var(--muted);
+    max-width: 68ch;
+  }
+
+  .meta-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-2);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .pill-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .pill-dot.good { background: var(--good); }
+  .pill-dot.warn { background: var(--warn); }
+  .pill-dot.red { background: var(--red); }
+
+  /* Executive KPI Strip */
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+    gap: 12px;
+    margin-bottom: 26px;
+  }
+
+  .kpi-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .kpi-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .kpi-value {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(18px, 2.05vw, 23px);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+    line-height: 1.2;
+  }
+
+  .kpi-sub {
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Section header */
+  .section-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 0 0 12px;
+  }
+
+  .section-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .filter-chip {
+    padding: 4px 10px;
+    font-size: 12px;
+    border-radius: 999px;
+  }
+
+  /* Series Telemetry Cards */
+  .series-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(265px, 100%), 1fr));
+    gap: 14px;
+    margin-bottom: 22px;
+  }
+
+  .series-card {
+    position: relative;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 15px 16px 14px;
+    box-shadow: var(--shadow-sm);
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease, transform 0.16s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .series-card::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 3px;
+    background: var(--series);
+  }
+
+  .series-card:hover {
+    border-color: var(--line-strong);
+    box-shadow: var(--shadow-md);
+  }
+
+  .series-card.is-muted {
+    opacity: 0.52;
+  }
+
+  .series-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+  }
+
+  .series-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .series-target {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+  }
+
+  .series-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: var(--series);
+    flex: none;
+  }
+
+  .series-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 6px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    background: var(--surface-3);
+    color: var(--ink-2);
+  }
+
+  .series-toggle {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 34px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--track);
+    position: relative;
+    cursor: pointer;
+    flex: none;
+    margin: 2px 0 0;
+    border: 1px solid var(--line);
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+  }
+
+  .series-toggle::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    transition: transform 0.16s ease;
+  }
+
+  .series-toggle:checked {
+    background: var(--series);
+    border-color: transparent;
+  }
+
+  .series-toggle:checked::after {
+    transform: translateX(14px);
+  }
+
+  .series-hero {
+    margin-top: auto;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .metric-primary {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .metric-caption {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .metric-big {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+    line-height: 1.15;
+  }
+
+  .metric-unit {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--muted);
+    margin-left: 2px;
+  }
+
+  .metric-secondary {
+    text-align: right;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .metric-mid {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 17px;
+    font-weight: 650;
+    color: var(--ink-2);
+    line-height: 1.25;
+  }
+
+  .series-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .mini-stat {
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
+    padding: 7px 9px;
+    min-width: 0;
+  }
+
+  .mini-stat-label {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mini-stat-val {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    margin-top: 2px;
+  }
+
+  .retrans-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    font-size: 12px;
+  }
+
+  .retrans-box.has-retrans {
+    background: var(--red-soft);
+  }
+
+  .retrans-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+
+  .retrans-box.has-retrans .retrans-label {
+    color: var(--red);
+  }
+
+  .retrans-values {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
+  .retrans-box.has-retrans .retrans-values {
+    color: var(--ink);
+  }
+
+  /* Panels */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+  }
+
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .panel-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .panel-heading h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+
+  .panel-heading p {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  .panel-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .segmented {
+    display: inline-flex;
+    background: var(--surface-3);
+    padding: 3px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    gap: 2px;
+  }
+
+  .segmented button {
+    border: 0;
+    background: transparent;
+    padding: 4px 9px;
+    font-size: 12px;
+    border-radius: 6px;
+    color: var(--muted);
+  }
+
+  .segmented button:hover:not(:disabled) {
+    color: var(--ink);
+    background: transparent;
+  }
+
+  .segmented button.is-active {
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+  }
+
+  /* Chart Controls Bar */
+  .chart-subbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+    flex-wrap: wrap;
+    padding: 10px 20px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .range-group {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .range-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  .range-control input[type="range"] {
+    width: min(28vw, 148px);
+    height: 4px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  .chart-hint {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  /* Chart Stage */
+  .chart-stage {
+    position: relative;
+    padding: 8px 12px 4px;
+    background: var(--surface);
+  }
+
+  #chart {
+    width: 100%;
+    display: block;
+    touch-action: pan-y;
+    cursor: crosshair;
+    user-select: none;
+  }
+
+  /* Readout Inspection Strip */
+  #readout {
+    padding: 12px 20px;
+    border-top: 1px solid var(--line);
+    background: var(--surface-2);
+    min-height: 50px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .readout-empty {
+    font-size: 12.5px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .readout-row {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+
+  .readout-series {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 650;
+    color: var(--ink);
+  }
+
+  .readout-metric {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .readout-detail {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+
+  .notes {
+    margin: 12px 2px 0;
+    font-size: 12.5px;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+
+  /* Bandwidth Section */
+  #bandwidth {
+    margin-top: 26px;
+  }
+
+  .speed-target {
+    padding: 20px;
+  }
+
+  .speed-target + .speed-target {
+    border-top: 1px solid var(--line);
+  }
+
+  .speed-target-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+
+  .speed-target-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .speed-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .speed-group {
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+  }
+
+  .speed-group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  .speed-group-title {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .speed-directions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .dir-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .dir-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .dir-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 650;
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+
+  .dir-badge.upload {
+    background: var(--upload-soft);
+    color: var(--upload);
+  }
+
+  .dir-badge.download {
+    background: var(--download-soft);
+    color: var(--download);
+  }
+
+  .dir-speed {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: var(--ink);
+  }
+
+  .speed-track {
+    height: 7px;
+    border-radius: 999px;
+    background: var(--track);
+    overflow: hidden;
+  }
+
+  .speed-bar {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--upload), #14b8a6);
+  }
+
+  .speed-bar.download {
+    background: linear-gradient(90deg, var(--download), #6366f1);
+  }
+
+  .dir-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .meta-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    color: var(--ink-2);
+  }
+
+  .load-rtt-wrap {
+    border-top: 1px solid var(--line);
+    padding-top: 10px;
+  }
+
+  .load-rtt-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+
+  .load-rtt-title {
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+
+  .load-rtt-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .load-cell {
+    background: var(--surface-2);
+    border-radius: 7px;
+    padding: 7px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .load-cell-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+  }
+
+  .load-pct {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 650;
+    color: var(--muted);
+  }
+
+  .delta-badge {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 10.5px;
+    font-weight: 650;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--surface-3);
+    color: var(--ink-2);
+  }
+
+  .delta-badge.good {
+    background: var(--good-soft);
+    color: var(--good);
+  }
+
+  .delta-badge.warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+
+  .delta-badge.bad {
+    background: var(--red-soft);
+    color: var(--red);
+  }
+
+  .load-ms {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--ink);
+  }
+
+  .load-na {
+    font-size: 12px;
+    color: var(--muted);
+    margin: 0;
+  }
+
+  /* Failures */
+  #failures {
+    margin: 20px 0 0;
+    padding: 12px 16px 12px 32px;
+    border-radius: var(--radius-md);
+    background: var(--red-soft);
+    border: 1px solid rgba(220, 38, 38, 0.25);
+    color: var(--red);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+
+  /* Footer */
+  footer {
+    margin-top: 32px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  footer a {
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 550;
+  }
+
+  footer a:hover {
+    text-decoration: underline;
+  }
+
+  /* Responsive */
+  @media (max-width: 760px) {
+    .speed-directions {
+      grid-template-columns: 1fr;
+    }
+    .panel-header, .chart-subbar, #readout, .speed-target {
+      padding-left: 14px;
+      padding-right: 14px;
+    }
+  }
+
+  @media (max-width: 540px) {
+    .masthead {
+      padding: 12px 0;
+    }
+    .brand-badge {
+      display: none;
+    }
+    .actions {
+      gap: 6px;
+    }
+    button {
+      padding: 6px 9px;
+      font-size: 12.5px;
+    }
+    .hero {
+      padding: 18px 0 14px;
+    }
+    .kpi-strip {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .kpi-card {
+      padding: 11px 12px;
+    }
+    .series-grid {
+      grid-template-columns: 1fr;
+    }
+    .load-rtt-grid {
+      gap: 6px;
+    }
+  }
+
+  @media print {
+    .actions, .chart-subbar, #nodeseek-share, #share-link-fallback, #reset, #export, .filter-bar, .segmented {
+      display: none !important;
+    }
+    body {
+      background: #ffffff;
+    }
+    .shell {
+      max-width: none;
+      padding: 0;
+    }
+    .panel, .series-card, .kpi-card, .speed-group {
+      box-shadow: none;
+      break-inside: avoid;
+    }
+  }
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="masthead">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-7 5 14 3-7h5"/></svg>
+      </div>
+      <div class="brand-text">
+        <span class="brand-name">PingFlow TCP</span>
+        <span class="brand-badge">REPORT V3</span>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="nodeseek-toggle" type="button" class="btn-soft" hidden>NodeSeek 分享</button>
+      <button id="share-link" type="button" hidden>复制链接</button>
+      <button id="theme" type="button">深色</button>
+      <button id="language" type="button" aria-label="切换到英文">EN</button>
+    </div>
+  </header>
+
+  <div id="share-link-fallback" class="drawer" hidden>
+    <div class="drawer-head">
+      <label id="share-link-label" class="drawer-title" for="share-link-text">请选择并复制报告链接。</label>
+    </div>
+    <input id="share-link-text" type="text" readonly>
+  </div>
+
+  <div id="nodeseek-share" class="drawer" hidden>
+    <div class="drawer-head">
+      <div>
+        <span id="nodeseek-heading" class="drawer-title">NodeSeek 论坛分享代码</span>
+        <span id="nodeseek-status" class="drawer-status" role="status"></span>
+      </div>
+      <button id="nodeseek-copy" type="button" class="btn-accent">复制为 NodeSeek 格式</button>
+    </div>
+    <textarea id="nodeseek-text" aria-label="NodeSeek 分享文本" readonly hidden></textarea>
+  </div>
+
+  <section class="hero">
+    <div class="hero-copy">
+      <h1 id="report-title">网络质量报告</h1>
+      <p id="timeline-note" class="hero-subtitle">持久 TCP 连接的请求—响应延迟，按测试经过时间对齐。</p>
+    </div>
+    <div id="meta-pills" class="meta-pills"></div>
+  </section>
+
+  <section id="kpi-strip" class="kpi-strip" aria-label="核心指标概览"></section>
+
+  <section id="summary-section">
+    <div class="section-bar">
+      <h2 id="summary-title" class="section-title">连接质量概览</h2>
+      <div id="family-filters" class="filter-bar"></div>
+    </div>
+    <div id="series" class="series-grid"></div>
+  </section>
+
+  <section class="panel" id="quality-panel" aria-labelledby="timeline">
+    <div class="panel-header">
+      <div class="panel-heading">
+        <h2 id="timeline">延迟与重传时间序列</h2>
+        <p id="timeline-sub">点击上方卡片开关单条曲线，支持滚轮缩放与框选放大。</p>
+      </div>
+      <div class="panel-controls">
+        <div class="segmented" role="group" aria-label="Y 轴刻度">
+          <button id="scale-linear" type="button" class="is-active">线性</button>
+          <button id="scale-log" type="button">对数</button>
+        </div>
+        <button id="toggle-ref" type="button" class="is-active">P99 参考线</button>
+        <button id="reset" type="button">重置缩放</button>
+        <button id="export" type="button">下载 SVG</button>
+      </div>
+    </div>
+    <div class="chart-subbar">
+      <div class="range-group">
+        <label class="range-control"><span id="zoom-label">缩放</span> <input id="zoom" type="range" min="0" max="100" value="0"></label>
+        <label class="range-control"><span id="position-label">位置</span> <input id="position" type="range" min="0" max="100" value="0"></label>
+      </div>
+      <span id="window-label" class="chart-hint"></span>
+    </div>
+    <div class="chart-stage">
+      <svg id="chart" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="img" aria-label="延迟与重传时间序列。使用方向键查看样本。"></svg>
+    </div>
+    <div id="readout"></div>
+  </section>
+
+  <p class="notes" id="quality-notes">红圈表示观测到的 TCP 重传。服务端快照覆盖相邻采样间隔；重传与延迟尖峰同时出现，并不直接证明因果关系。</p>
+
+  <section id="bandwidth" class="panel" aria-labelledby="throughput-heading" hidden>
+    <div class="panel-header">
+      <div class="panel-heading">
+        <h2 id="throughput-heading">带宽测试 · 上传 / 下载</h2>
+        <p id="bandwidth-sub">接收端吞吐量（Mbps）与负载延迟（Bufferbloat）变化</p>
+      </div>
+    </div>
+    <div id="speed-targets"></div>
+  </section>
+
+  <ul id="failures" hidden></ul>
+
+  <footer>
+    <a href="https://github.com/lostornot/pingflow-tcp" rel="noreferrer">PingFlow TCP · GitHub</a>
+    <span id="footer-note">端到端实测，不代表运营商整体质量。</span>
+  </footer>
+</main>
+<!-- previews -->
+<script id="data" type="application/json"><!-- data --></script>
+<script>
+"use strict";
+
+const data = JSON.parse(document.getElementById("data").textContent);
+const chart = document.getElementById("chart");
+const readout = document.getElementById("readout");
+const zoom = document.getElementById("zoom");
+const position = document.getElementById("position");
+const nodeSeekShare = document.getElementById("nodeseek-share");
+const nodeSeekToggle = document.getElementById("nodeseek-toggle");
+const hosted = nodeSeekShare.dataset.hosted === "true";
+
+const prefs = new URLSearchParams(location.hash.slice(1));
+const zh = prefs.get("lang") !== "en";
+const t = (en, cn) => zh ? cn : en;
+
+document.documentElement.lang = zh ? "zh-CN" : "en";
+document.title = t("PingFlow TCP — Network Quality Report", "PingFlow TCP · 网络质量报告");
+
+const preferredTheme = prefs.get("theme");
+let theme = ["light", "dark"].includes(preferredTheme)
+  ? preferredTheme
+  : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+
+let scaleMode = "linear";
+let showRefLines = true;
+
+function setPreference(key, value) {
+  if (value) prefs.set(key, value);
+  else prefs.delete(key);
+  try {
+    location.hash = prefs.toString();
+  } catch {}
+}
+
+const langButton = document.getElementById("language");
+langButton.textContent = zh ? "EN" : "中文";
+langButton.setAttribute("aria-label", t("Switch to Chinese", "切换到英文"));
+langButton.addEventListener("click", () => {
+  setPreference("lang", zh ? "en" : null);
+  location.reload();
+});
+
+const themeButton = document.getElementById("theme");
+function applyTheme() {
+  document.documentElement.dataset.theme = theme;
+  const isDark = theme === "dark";
+  themeButton.textContent = isDark ? t("Light", "浅色") : t("Dark", "深色");
+  themeButton.setAttribute("aria-label", isDark ? t("Switch to light theme", "切换到浅色") : t("Switch to dark theme", "切换到深色"));
+}
+applyTheme();
+themeButton.addEventListener("click", () => {
+  theme = theme === "dark" ? "light" : "dark";
+  setPreference("theme", theme);
+  applyTheme();
+  if (!speedOnly) {
+    const selectedTime = cursor;
+    draw();
+    if (selectedTime != null) inspect(selectedTime);
+  }
+});
+
+const textId = (id, en, cn) => {
+  const el = document.getElementById(id);
+  if (el) el.textContent = t(en, cn);
+};
+
+textId("report-title", "Network Quality Report", "网络质量报告");
+textId("summary-title", "Connection Quality Overview", "连接质量概览");
+textId("timeline", "Latency & Retransmissions", "延迟与重传时间序列");
+textId("timeline-sub", "Toggle cards above to isolate runs. Scroll to zoom or inspect with pointer / arrow keys.", "点击上方卡片开关单条曲线，支持滚轮缩放及鼠标/方向键查看样本。");
+textId("scale-linear", "Linear", "线性");
+textId("scale-log", "Log", "对数");
+textId("toggle-ref", "P99 Guides", "P99 参考线");
+textId("reset", "Reset Zoom", "重置缩放");
+textId("export", "Download SVG", "下载 SVG");
+textId("zoom-label", "Zoom", "缩放");
+textId("position-label", "Window", "位置");
+textId("throughput-heading", "Bandwidth · Upload / Download", "带宽测试 · 上传 / 下载");
+textId("bandwidth-sub", "Receiver throughput (Mbps) and latency under load (bufferbloat)", "接收端吞吐量（Mbps）与负载延迟（Bufferbloat）变化");
+textId("footer-note", "End-to-end measurement, not a carrier-wide benchmark.", "端到端实测，不代表运营商整体质量。");
+textId("quality-notes",
+  "Red rings indicate observed TCP retransmissions. Server snapshots span adjacent intervals, so nearby events do not prove the cause of a delay spike.",
+  "红圈表示观测到的 TCP 重传。服务端快照覆盖相邻采样间隔；重传与延迟尖峰同时出现，并不直接证明因果关系。"
+);
+chart.setAttribute("aria-label", t("Latency and retransmissions over time. Use arrow keys to inspect.", "延迟与重传时间序列。使用方向键查看样本。"));
+
+const ns = "http://www.w3.org/2000/svg";
+const display = (value, unit = "") => value == null
+  ? t("n/a", "无数据")
+  : `${Number(value).toLocaleString(zh ? "zh-CN" : "en", {maximumFractionDigits: 2})}${unit}`;
+const localLabel = label => zh ? label.replace(/(^| · |\bIPv[46] )Target(?= (?:\d+(?: \/|$)|\/))/, "$1目标") : label;
+const retransmission = (count, rate) => `${display(count)} (${display(rate, "%")})`;
+
+function tag(parent, name, text, attributes = {}) {
+  const node = parent instanceof SVGElement ? document.createElementNS(ns, name) : document.createElement(name);
+  for (const [key, value] of Object.entries(attributes)) {
+    if (value != null) node.setAttribute(key, value);
+  }
+  if (text != null) node.textContent = text;
+  parent.append(node);
+  return node;
+}
+
+async function copySelectedText(input) {
+  input.focus();
+  input.select();
+  try {
+    if (document.execCommand("copy")) return true;
+  } catch {}
+  try {
+    await navigator.clipboard.writeText(input.value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function canonicalReportUrl() {
+  try {
+    const url = new URL(location.href);
+    url.search = url.hash = "";
+    return url.href;
+  } catch {
+    return location.href.split("#")[0].split("?")[0];
+  }
+}
+
+const shareLink = document.getElementById("share-link");
+if (hosted) {
+  shareLink.hidden = false;
+  shareLink.textContent = t("Copy Link", "复制链接");
+  textId("share-link-label", "Select the report link to copy it.", "请选择并复制报告链接。");
+  shareLink.addEventListener("click", async () => {
+    const fallback = document.getElementById("share-link-fallback");
+    const input = document.getElementById("share-link-text");
+    input.value = canonicalReportUrl();
+    fallback.hidden = false;
+    const copied = await copySelectedText(input);
+    fallback.hidden = copied;
+    shareLink.textContent = copied ? t("Copied", "已复制") : t("Copy Link", "复制链接");
+    if (copied) {
+      shareLink.focus();
+      setTimeout(() => { shareLink.textContent = t("Copy Link", "复制链接"); }, 2200);
+    }
+  });
+}
+
+const families = ["IPv4", "IPv6"].filter(family => document.getElementById("preview-" + family.toLowerCase()));
+if (hosted && families.length) {
+  nodeSeekToggle.hidden = false;
+  nodeSeekToggle.textContent = t("NodeSeek Share", "NodeSeek 分享");
+  textId("nodeseek-heading", "NodeSeek Forum Markdown", "NodeSeek 论坛分享代码");
+  textId("nodeseek-copy", "Copy for NodeSeek", "复制为 NodeSeek 格式");
+  document.getElementById("nodeseek-text").setAttribute("aria-label", t("NodeSeek Markdown", "NodeSeek 分享文本"));
+
+  function buildNodeSeekText() {
+    const reportUrl = canonicalReportUrl();
+    const tabs = families.map(family => {
+      const svg = `${reportUrl}/${family.toLowerCase()}.svg`;
+      return `::: tab-item ${family}\n![PingFlow TCP ${family} 测评](${svg})\n:::`;
+    });
+    return `:::: tabs\n${tabs.join("\n\n")}\n::::\n\n报告链接：${reportUrl}`;
+  }
+
+  nodeSeekToggle.addEventListener("click", () => {
+    const open = nodeSeekShare.hidden;
+    nodeSeekShare.hidden = !open;
+    nodeSeekToggle.classList.toggle("is-active", open);
+    if (open) {
+      const text = document.getElementById("nodeseek-text");
+      text.value = buildNodeSeekText();
+      text.hidden = false;
+    }
+  });
+
+  document.getElementById("nodeseek-copy").addEventListener("click", async () => {
+    const text = document.getElementById("nodeseek-text");
+    const status = document.getElementById("nodeseek-status");
+    text.value = buildNodeSeekText();
+    text.hidden = false;
+    const copied = await copySelectedText(text);
+    status.textContent = copied
+      ? t(" · Copied to clipboard", " · 已复制，可直接粘贴到 NodeSeek")
+      : t(" · Copy the Markdown below", " · 请手动复制下方 Markdown");
+  });
+}
+
+const speedOnly = data.bandwidth.length !== 0 && data.series.length === 0;
+const timelineNote = document.getElementById("timeline-note");
+if (speedOnly) {
+  for (const id of ["summary-section", "quality-panel", "quality-notes"]) {
+    document.getElementById(id).hidden = true;
+  }
+  timelineNote.textContent = t(
+    "Upload and download throughput measured separately alongside loaded RTT.",
+    "上传与下载吞吐量分别测量，并同步记录负载状态下的延迟变化。"
+  );
+} else {
+  timelineNote.textContent = t(
+    "Persistent TCP request-response RTT aligned by elapsed time, separating handshake from established flow.",
+    "持久 TCP 连接的请求—响应延迟，按经过时间对齐，区分建连与长连接表现。"
+  );
+}
+
+/* Meta pills */
+const metaPills = document.getElementById("meta-pills");
+const presentFamilies = [...new Set([...data.series.map(s => s.family), ...data.bandwidth.map(b => b.family)])];
+for (const fam of presentFamilies) {
+  const pill = tag(metaPills, "span", null, {class: "pill"});
+  tag(pill, "span", null, {class: "pill-dot"});
+  tag(pill, "span", fam);
+}
+{
+  const pill = tag(metaPills, "span", null, {class: "pill"});
+  tag(pill, "span", null, {class: "pill-dot good"});
+  tag(pill, "span", t("Target IPs masked", "目标 IP 已脱敏"));
+}
+if (data.series.some(item => item.decimated)) {
+  const pill = tag(metaPills, "span", null, {class: "pill"});
+  tag(pill, "span", null, {class: "pill-dot warn"});
+  tag(pill, "span", t("Dense samples condensed", "密集样本已抽样显示"));
+}
+
+/* Executive KPI Strip */
+const kpiStrip = document.getElementById("kpi-strip");
+function addKpi(label, value, sub, badgeText, badgeClass) {
+  const card = tag(kpiStrip, "div", null, {class: "kpi-card"});
+  const head = tag(card, "div", null, {class: "kpi-label"});
+  tag(head, "span", label);
+  if (badgeText) tag(head, "span", badgeText, {class: `delta-badge ${badgeClass || ""}`});
+  tag(card, "div", value, {class: "kpi-value"});
+  if (sub) tag(card, "div", sub, {class: "kpi-sub", title: sub});
+}
+
+if (data.series.length) {
+  const medians = data.series.filter(s => s.median != null);
+  const p99s = data.series.filter(s => s.p99 != null);
+  const bestMedian = medians.length ? medians.reduce((a, b) => a.median <= b.median ? a : b) : null;
+  const worstP99 = p99s.length ? p99s.reduce((a, b) => a.p99 >= b.p99 ? a : b) : null;
+  let totalRetrans = 0, hasRetransData = false;
+  for (const s of data.series) {
+    for (const side of ["client", "server"]) {
+      const r = s.tcp?.[side]?.retransmissions;
+      if (r != null) { totalRetrans += r; hasRetransData = true; }
+    }
+  }
+  addKpi(
+    t("Best Median RTT", "最低中位延迟 (P50)"),
+    bestMedian ? display(bestMedian.median, " ms") : t("n/a", "无数据"),
+    bestMedian ? localLabel(bestMedian.label) : ""
+  );
+  addKpi(
+    t("Peak Tail Latency", "最高长尾延迟 (P99)"),
+    worstP99 ? display(worstP99.p99, " ms") : t("n/a", "无数据"),
+    worstP99 ? localLabel(worstP99.label) : ""
+  );
+  addKpi(
+    t("Observed Retransmissions", "观测到的 TCP 重传"),
+    hasRetransData ? display(totalRetrans) : t("n/a", "无数据"),
+    t("Client + Server total", "客户端与服务端合计"),
+    hasRetransData ? (totalRetrans === 0 ? t("Clean", "零重传") : t("Detected", "有重传")) : null,
+    totalRetrans === 0 ? "good" : "bad"
+  );
+}
+
+const zhGroupNames = ["TCP 单流（1 路）", "TCP 多流（8 路）", "UDP"];
+if (data.bandwidth.length) {
+  let peakDown = null, peakUp = null;
+  for (const target of data.bandwidth) {
+    for (const [gi, group] of target.groups.entries()) {
+      const gName = t(group.label, zhGroupNames[gi] || group.label);
+      const dl = group.download?.receiver_bps;
+      const ul = group.upload?.receiver_bps;
+      if (dl != null && (peakDown == null || dl > peakDown.bps)) {
+        peakDown = {bps: dl, label: `${localLabel(target.label)} · ${gName}`};
+      }
+      if (ul != null && (peakUp == null || ul > peakUp.bps)) {
+        peakUp = {bps: ul, label: `${localLabel(target.label)} · ${gName}`};
+      }
+    }
+  }
+  if (peakDown || peakUp) {
+    addKpi(
+      t("Peak Throughput (↓ / ↑)", "峰值吞吐（下载 / 上传）"),
+      `${peakDown ? display(peakDown.bps / 1e6) : "—"} / ${peakUp ? display(peakUp.bps / 1e6) : "—"} Mbps`,
+      peakDown ? peakDown.label : (peakUp ? peakUp.label : "")
+    );
+  }
+}
+if (!kpiStrip.childNodes.length) kpiStrip.hidden = true;
+
+/* Series Cards & Family Filters */
+const seriesCards = [];
+const seriesContainer = document.getElementById("series");
+const familyFilters = document.getElementById("family-filters");
+
+function parseSeriesParts(item) {
+  const parts = localLabel(item.label).split(" / ");
+  if (parts.length >= 3) {
+    return {
+      target: parts.slice(0, parts.length - 2).join(" / "),
+      family: parts[parts.length - 2],
+      size: parts[parts.length - 1],
+    };
+  }
+  return {target: localLabel(item.label), family: item.family, size: ""};
+}
+
+for (const item of data.series) {
+  item.enabled = true;
+  const parsed = parseSeriesParts(item);
+  const card = tag(seriesContainer, "article", null, {class: "series-card", style: `--series:${item.color}`});
+
+  const head = tag(card, "label", null, {class: "series-head"});
+  const titleWrap = tag(head, "div", null, {class: "series-title-wrap"});
+  const targetLine = tag(titleWrap, "div", null, {class: "series-target"});
+  tag(targetLine, "span", null, {class: "series-swatch", "aria-hidden": "true"});
+  tag(targetLine, "span", parsed.target);
+  const tagsRow = tag(titleWrap, "div", null, {class: "series-tags"});
+  tag(tagsRow, "span", parsed.family, {class: "tag"});
+  if (parsed.size) tag(tagsRow, "span", parsed.size, {class: "tag"});
+  const checkbox = tag(head, "input", null, {type: "checkbox", checked: "", class: "series-toggle", "aria-label": localLabel(item.label)});
+
+  const heroRow = tag(card, "div", null, {class: "series-hero"});
+  const pri = tag(heroRow, "div", null, {class: "metric-primary"});
+  tag(pri, "span", "P99", {class: "metric-caption"});
+  const p99El = tag(pri, "div", null, {class: "metric-big"});
+  if (item.p99 == null) {
+    p99El.textContent = t("n/a", "无数据");
+  } else {
+    tag(p99El, "span", display(item.p99));
+    tag(p99El, "span", "ms", {class: "metric-unit"});
+  }
+
+  const sec = tag(heroRow, "div", null, {class: "metric-secondary"});
+  tag(sec, "span", t("Median (P50)", "中位 (P50)"), {class: "metric-caption"});
+  const medEl = tag(sec, "div", null, {class: "metric-mid"});
+  if (item.median == null) {
+    medEl.textContent = t("n/a", "无数据");
+  } else {
+    tag(medEl, "span", display(item.median));
+    tag(medEl, "span", "ms", {class: "metric-unit"});
+  }
+
+  const statsGrid = tag(card, "div", null, {class: "series-stats"});
+  const stat1 = tag(statsGrid, "div", null, {class: "mini-stat"});
+  tag(stat1, "div", t("TCP Connect", "建连中位"), {class: "mini-stat-label"});
+  tag(stat1, "div", display(item.connect, " ms"), {class: "mini-stat-val"});
+
+  const stat2 = tag(statsGrid, "div", null, {class: "mini-stat"});
+  tag(stat2, "div", t("Reconnects", "重连次数"), {class: "mini-stat-label"});
+  tag(stat2, "div", display(item.reconnects ?? 0), {class: "mini-stat-val"});
+
+  const stat3 = tag(statsGrid, "div", null, {class: "mini-stat"});
+  tag(stat3, "div", t("Samples", "样本数"), {class: "mini-stat-label"});
+  tag(stat3, "div", display(item.completed ?? 0), {class: "mini-stat-val"});
+
+  const clientRetrans = item.tcp?.client?.retransmissions;
+  const serverRetrans = item.tcp?.server?.retransmissions;
+  const anyRetrans = (clientRetrans || 0) + (serverRetrans || 0) > 0;
+  const rBox = tag(card, "div", null, {class: `retrans-box${anyRetrans ? " has-retrans" : ""}`});
+  const rLabel = tag(rBox, "span", null, {class: "retrans-label"});
+  tag(rLabel, "span", null, {class: `pill-dot ${anyRetrans ? "red" : "good"}`});
+  tag(rLabel, "span", t("Retrans.", "重传"));
+
+  const sides = ["client", "server"].map(side => {
+    const stats = item.tcp?.[side];
+    const sideName = side === "client" ? t("C", "客") : t("S", "服");
+    if (stats?.retransmissions == null) return `${sideName}: ${t("n/a", "无")}`;
+    const partial = stats.observed_samples < item.attempted ? ` [${stats.observed_samples}/${item.attempted}]` : "";
+    return `${sideName}: ${retransmission(stats.retransmissions, stats.retransmission_percent)}${partial}`;
+  });
+  tag(rBox, "span", sides.join(" · "), {class: "retrans-values"});
+
+  checkbox.addEventListener("change", () => {
+    item.enabled = checkbox.checked;
+    card.classList.toggle("is-muted", !item.enabled);
+    syncFilterButtons();
+    draw();
+  });
+
+  seriesCards.push({item, card, checkbox});
+}
+
+const seriesFamilies = [...new Set(data.series.map(s => s.family))];
+const filterButtons = [];
+function syncFilterButtons() {
+  for (const {btn, predicate} of filterButtons) {
+    const active = seriesCards.every(({item}) => item.enabled === predicate(item));
+    btn.classList.toggle("is-active", active);
+  }
+}
+
+if (seriesFamilies.length > 1) {
+  const defs = [
+    {label: t("All", "全部"), predicate: () => true},
+    ...seriesFamilies.map(fam => ({label: fam, predicate: item => item.family === fam})),
+  ];
+  for (const def of defs) {
+    const btn = tag(familyFilters, "button", def.label, {type: "button", class: "filter-chip"});
+    btn.addEventListener("click", () => {
+      for (const {item, card, checkbox} of seriesCards) {
+        item.enabled = def.predicate(item);
+        checkbox.checked = item.enabled;
+        card.classList.toggle("is-muted", !item.enabled);
+      }
+      syncFilterButtons();
+      draw();
+    });
+    filterButtons.push({btn, predicate: def.predicate});
+  }
+  syncFilterButtons();
+}
+
+/* Bandwidth Section */
+function deltaTone(pct) {
+  if (pct == null) return "";
+  if (pct <= 5) return "good";
+  if (pct <= 40) return "warn";
+  return "bad";
+}
+
+function showLoadRtt(cell, load) {
+  const wrap = tag(cell, "div", null, {class: "load-rtt-wrap"});
+  if (!load || !load.rtt_ms) {
+    tag(wrap, "p", t("Load RTT: n/a", "负载延迟：无数据"), {class: "load-na"});
+    return;
+  }
+  const head = tag(wrap, "div", null, {class: "load-rtt-head"});
+  tag(head, "span", t("Load RTT (vs idle)", "负载延迟（较空载）"), {class: "load-rtt-title"});
+  tag(head, "span", `${load.completed_samples ?? 0}/${load.attempted_samples ?? 0} ${t("samples", "样本")}`);
+
+  const grid = tag(wrap, "div", null, {class: "load-rtt-grid"});
+  for (const [key, name] of [["median", "P50"], ["p95", "P95"], ["p99", "P99"]]) {
+    const change = load.increase_percent?.[key];
+    const box = tag(grid, "div", null, {
+      class: "load-cell",
+      title: `${t("Idle", "空载")} ${display(load.baseline_rtt_ms?.[key], " ms")} · ${t("Delta", "变化")} ${change > 0 ? "+" : ""}${display(load.increase_ms?.[key], " ms")}`,
+    });
+    const top = tag(box, "div", null, {class: "load-cell-top"});
+    tag(top, "span", name, {class: "load-pct"});
+    if (change != null) {
+      tag(top, "span", `${change > 0 ? "+" : ""}${display(change, "%")}`, {class: `delta-badge ${deltaTone(change)}`});
+    }
+    tag(box, "div", display(load.rtt_ms[key], " ms"), {class: "load-ms"});
+  }
+}
+
+if (data.bandwidth.length) {
+  document.getElementById("bandwidth").hidden = false;
+  const directions = ["upload", "download"];
+  const maximum = data.bandwidth.reduce((outer, target) => target.groups.reduce((inner, group) =>
+    Math.max(inner, group.upload.receiver_bps ?? 0, group.download.receiver_bps ?? 0), outer), 0) || 1;
+
+  for (const target of data.bandwidth) {
+    const section = tag(document.getElementById("speed-targets"), "article", null, {class: "speed-target"});
+    const head = tag(section, "div", null, {class: "speed-target-head"});
+    const title = tag(head, "h3", null, {class: "speed-target-title"});
+    tag(title, "span", localLabel(target.label));
+    tag(title, "span", target.family, {class: "tag"});
+
+    const groupsWrap = tag(section, "div", null, {class: "speed-groups"});
+    for (const [groupIndex, group] of target.groups.entries()) {
+      const box = tag(groupsWrap, "div", null, {class: "speed-group"});
+      const gHead = tag(box, "div", null, {class: "speed-group-head"});
+      tag(gHead, "h4", t(group.label, ["TCP 单流（1 路）", "TCP 多流（8 路）", "UDP"][groupIndex] || group.label), {class: "speed-group-title"});
+
+      const pair = tag(box, "div", null, {class: "speed-directions"});
+      for (const direction of directions) {
+        const reading = group[direction];
+        const dirCard = tag(pair, "div", null, {class: "dir-card"});
+        const top = tag(dirCard, "div", null, {class: "dir-top"});
+        const arrow = direction === "upload" ? "↑" : "↓";
+        const name = direction === "upload" ? t("Upload", "上传") : t("Download", "下载");
+        tag(top, "span", `${arrow} ${name}`, {class: `dir-badge ${direction}`});
+
+        const bps = reading.receiver_bps;
+        const speedText = bps == null
+          ? (reading.status === "skipped" ? t("Skipped", "已跳过") : t("n/a", "无数据"))
+          : display(bps / 1e6, " Mbps");
+        tag(top, "div", speedText, {class: "dir-speed"});
+
+        const track = tag(dirCard, "div", null, {class: "speed-track", "aria-hidden": "true"});
+        const pct = Math.max(0, Math.min(100, (bps ?? 0) / maximum * 100));
+        tag(track, "div", null, {class: `speed-bar ${direction}`, style: `width:${pct.toFixed(2)}%`});
+
+        const meta = tag(dirCard, "div", null, {class: "dir-meta"});
+        if (group.transport === "udp") {
+          tag(meta, "span", `${t("Loss", "丢包")} ${display(reading.loss_percent, "%")}`, {class: "meta-chip"});
+          tag(meta, "span", `${t("Jitter", "抖动")} ${display(reading.jitter_ms, " ms")}`, {class: "meta-chip"});
+          if (reading.target_rate_bps != null) {
+            tag(meta, "span", `${t("Target", "目标速率")} ${display(reading.target_rate_bps / 1e6, " Mbps")}`, {class: "meta-chip"});
+          }
+        } else {
+          tag(meta, "span", `${t("Sender retrans.", "发送端重传")} ${display(reading.sender_retransmissions)}`, {class: "meta-chip"});
+        }
+        showLoadRtt(dirCard, reading.load_rtt);
+      }
+    }
+  }
+}
+
+/* Failures */
+const failureList = document.getElementById("failures");
+for (const failure of data.failures) {
+  tag(failureList, "li", t(String(failure), "部分测试未完成"));
+}
+failureList.hidden = data.failures.length === 0;
+
+/* Interactive SVG Chart */
+const total = data.series.reduce((maximum, item) => Math.max(maximum, item.duration), 0) || 1;
+let lo = 0, hi = total, left = 64, right = 600, cursor = null, guide = null, hoverGroup = null;
+const visible = () => data.series.filter(item => item.enabled);
+const events = sample => (sample.tcp?.client?.retransmissions || 0) + (sample.tcp?.server?.retransmissions || 0);
+const x = time => left + (time - lo) / (hi - lo) * (right - left);
+
+function indexAt(samples, time) {
+  let start = 0, end = samples.length;
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    if (samples[middle].ended_s < time) start = middle + 1;
+    else end = middle;
+  }
+  return start;
+}
+
+const scaleLinearBtn = document.getElementById("scale-linear");
+const scaleLogBtn = document.getElementById("scale-log");
+const refBtn = document.getElementById("toggle-ref");
+
+scaleLinearBtn.addEventListener("click", () => {
+  scaleMode = "linear";
+  scaleLinearBtn.classList.add("is-active");
+  scaleLogBtn.classList.remove("is-active");
+  draw();
+});
+
+scaleLogBtn.addEventListener("click", () => {
+  scaleMode = "log";
+  scaleLogBtn.classList.add("is-active");
+  scaleLinearBtn.classList.remove("is-active");
+  draw();
+});
+
+refBtn.addEventListener("click", () => {
+  showRefLines = !showRefLines;
+  refBtn.classList.toggle("is-active", showRefLines);
+  draw();
+});
+
+let yMapper = () => 0;
+let chartTop = 0, chartBottom = 0;
+
+function draw() {
+  const styles = getComputedStyle(document.documentElement);
+  const getVar = name => styles.getPropertyValue(name).trim();
+  const paper = getVar("--surface");
+  const ink = getVar("--ink");
+  const muted = getVar("--muted");
+  const grid = getVar("--chart-grid");
+  const red = getVar("--red");
+  const accent = getVar("--accent");
+
+  const width = Math.max(300, Math.round(chart.clientWidth || 860));
+  const stacked = width < 580;
+  const shown = visible();
+  const legendCols = Math.max(1, Math.floor((width - 80) / (stacked ? 160 : 210)));
+  const legendRows = shown.length ? Math.ceil(shown.length / legendCols) : 0;
+  const top = 26 + legendRows * 22 + 16;
+  const plotHeight = stacked ? 210 : 280;
+  const bottom = top + plotHeight;
+  const eventTop = bottom + 40;
+  const laneStep = 16;
+  const height = eventTop + Math.max(1, shown.length) * laneStep + 22;
+
+  chartTop = top;
+  chartBottom = bottom;
+  chart.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  chart.setAttribute("height", height);
+  chart.replaceChildren();
+
+  left = stacked ? 54 : 66;
+  right = width - 20;
+
+  const span = total / Math.pow(100, zoom.valueAsNumber / 100);
+  position.disabled = zoom.valueAsNumber === 0;
+  lo = (total - span) * position.valueAsNumber / 100;
+  hi = lo + span;
+
+  document.getElementById("window-label").textContent =
+    `${t("Window", "当前区间")}: ${display(lo, " s")} – ${display(hi, " s")} (${display(hi - lo, " s")})`;
+
+  const selection = shown.map(item => ({
+    item,
+    first: indexAt(item.samples, lo),
+    end: indexAt(item.samples, hi + 1e-9),
+  }));
+
+  let maximum = 0, minPositive = Infinity;
+  for (const {item, first, end} of selection) {
+    for (let i = first; i < end; i++) {
+      const rtt = item.samples[i].rtt_ms;
+      if (rtt != null) {
+        if (rtt > maximum) maximum = rtt;
+        if (rtt > 0 && rtt < minPositive) minPositive = rtt;
+      }
+    }
+  }
+  const ceiling = maximum ? maximum * 1.1 : 1;
+  const logMin = Number.isFinite(minPositive) ? Math.max(0.1, minPositive * 0.75) : 0.1;
+  const logMax = Math.max(logMin * 2, ceiling);
+
+  const y = value => {
+    if (scaleMode === "log") {
+      const clamped = Math.max(logMin, value);
+      const ratio = (Math.log10(clamped) - Math.log10(logMin)) / (Math.log10(logMax) - Math.log10(logMin));
+      return bottom - ratio * (bottom - top);
+    }
+    return bottom - (value / ceiling) * (bottom - top);
+  };
+  yMapper = y;
+
+  const label = (px, py, value, attributes = {}) => tag(chart, "text", value, {
+    x: px, y: py, fill: muted, "font-size": 11,
+    "font-family": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    ...attributes,
+  });
+  const line = (x1, y1, x2, y2, options = {}) => tag(chart, "line", null, {x1, y1, x2, y2, stroke: grid, ...options});
+  const circle = (cx, cy, r, options) => tag(chart, "circle", null, {cx, cy, r, ...options});
+
+  tag(chart, "title", "PingFlow TCP — Latency & Retransmissions");
+  tag(chart, "rect", null, {width, height, fill: paper, rx: 8});
+
+  /* Legend */
+  const colW = (right - left) / legendCols;
+  shown.forEach((item, index) => {
+    const px = left + (index % legendCols) * colW;
+    const py = 18 + Math.floor(index / legendCols) * 22;
+    const maxChars = stacked ? 18 : 26;
+    const raw = localLabel(item.legend);
+    const name = raw.length > maxChars ? `${raw.slice(0, maxChars - 1)}…` : raw;
+    tag(chart, "rect", null, {x: px, y: py - 7, width: 12, height: 4, rx: 2, fill: item.color});
+    label(px + 18, py - 1, name, {fill: ink, "font-size": 11.5});
+  });
+
+  /* Y-Axis Gridlines */
+  const yTicks = [];
+  if (scaleMode === "log") {
+    for (let i = 0; i <= 4; i++) {
+      yTicks.push(Math.pow(10, Math.log10(logMin) + (Math.log10(logMax) - Math.log10(logMin)) * i / 4));
+    }
+  } else {
+    for (let i = 0; i <= 4; i++) yTicks.push(ceiling * i / 4);
+  }
+
+  label(left, top - 10, scaleMode === "log" ? "RTT (ms · log)" : "RTT (ms)", {fill: muted, "font-weight": "600"});
+  for (const [i, val] of yTicks.entries()) {
+    const py = y(val);
+    line(left, py, right, py, i === 0 ? {stroke: grid, "stroke-width": 1.2} : {"stroke-dasharray": "3 4"});
+    label(left - 8, py + 4, Number(val.toPrecision(3)).toString(), {"text-anchor": "end"});
+  }
+
+  /* X-Axis Ticks */
+  for (let tick = 0; tick <= 4; tick++) {
+    const time = lo + (hi - lo) * tick / 4;
+    const px = x(time);
+    if (tick > 0 && tick < 4) line(px, top, px, bottom, {"stroke-dasharray": "2 6", opacity: 0.6});
+    label(px, bottom + 18, `${Number(time.toPrecision(4))} s`, {
+      "text-anchor": tick === 0 ? "start" : tick === 4 ? "end" : "middle",
+    });
+  }
+
+  if (!maximum) {
+    label(left + 12, top + 28, shown.length
+      ? t("No completed samples in this view", "此时间区间内无成功样本")
+      : t("Enable at least one series above to display samples", "请在上方至少启用一条测试序列"),
+      {fill: muted, "font-size": 12.5}
+    );
+  }
+
+  /* Optional P99 reference guides */
+  if (showRefLines && maximum) {
+    for (const item of shown) {
+      if (item.p99 != null && item.p99 <= (scaleMode === "log" ? logMax : ceiling)) {
+        const py = y(item.p99);
+        line(left, py, right, py, {stroke: item.color, "stroke-dasharray": "5 5", "stroke-width": 1, opacity: 0.42});
+      }
+    }
+  }
+
+  /* Retransmission lane header */
+  label(left, eventTop - 2, t("Observed TCP retransmissions by run", "各序列观测到的 TCP 重传事件"), {fill: red, "font-weight": "600"});
+
+  /* Series paths & retransmission markers */
+  for (const [row, {item, first, end}] of selection.entries()) {
+    const lane = eventTop + (row + 1) * laneStep - 3;
+    line(left, lane, right, lane, {opacity: 0.7});
+    tag(chart, "rect", null, {x: left - 14, y: lane - 2, width: 8, height: 4, rx: 2, fill: item.color});
+
+    const eventBins = new Map();
+    let path = "", previous = null, bucket = null, move = true;
+    function flush() {
+      if (!bucket) return;
+      const points = [...new Set([bucket.first, bucket.min, bucket.max, bucket.last])].sort((a, b) => a - b);
+      for (const index of points) {
+        const sample = item.samples[index];
+        path += `${move ? "M" : "L"}${x(sample.ended_s).toFixed(2)},${y(sample.rtt_ms).toFixed(2)}`;
+        if (move) path += "h0.01";
+        move = false;
+      }
+      bucket = null;
+    }
+
+    for (let i = first; i < end; i++) {
+      const sample = item.samples[i];
+      const pixel = Math.round(x(sample.ended_s));
+      if (events(sample)) {
+        const prior = eventBins.get(pixel);
+        if (!prior || (sample.rtt_ms ?? -1) > (prior.rtt_ms ?? -1)) eventBins.set(pixel, sample);
+      }
+      if (sample.rtt_ms == null || (previous && sample.connection !== previous.connection)) {
+        flush();
+        move = true;
+      }
+      previous = sample;
+      if (sample.rtt_ms == null) continue;
+      if (bucket && pixel !== bucket.pixel) flush();
+      if (!bucket) bucket = {pixel, first: i, min: i, max: i, last: i};
+      if (sample.rtt_ms < item.samples[bucket.min].rtt_ms) bucket.min = i;
+      if (sample.rtt_ms > item.samples[bucket.max].rtt_ms) bucket.max = i;
+      bucket.last = i;
+    }
+    flush();
+
+    tag(chart, "path", null, {
+      d: path,
+      fill: "none",
+      stroke: item.color,
+      "stroke-width": 2,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+    });
+
+    for (const [pixel, sample] of eventBins) {
+      circle(pixel, lane, 3.2, {fill: red});
+      if (sample.rtt_ms != null) {
+        circle(pixel, y(sample.rtt_ms), 4.5, {fill: paper, stroke: red, "stroke-width": 1.8});
+      }
+    }
+  }
+
+  guide = line(left, top, left, height - 10, {
+    stroke: accent,
+    "stroke-width": 1.2,
+    "stroke-dasharray": "4 4",
+    visibility: "hidden",
+    id: "guide",
+  });
+  hoverGroup = tag(chart, "g", null, {id: "hover-dots"});
+  cursor = null;
+
+  readout.replaceChildren();
+  tag(readout, "div", t("Hover, tap or use ← / → arrow keys to inspect exact samples and TCP counters.", "悬停、点按图表或使用 ← / → 方向键查看精确样本与 TCP 计数器。"), {class: "readout-empty"});
+}
+
+function inspect(time) {
+  cursor = Math.min(hi, Math.max(lo, time));
+  const px = x(cursor);
+  guide.setAttribute("x1", px);
+  guide.setAttribute("x2", px);
+  guide.setAttribute("visibility", "visible");
+  hoverGroup.replaceChildren();
+  readout.replaceChildren();
+
+  const paper = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim();
+  for (const item of visible()) {
+    const first = indexAt(item.samples, lo);
+    const end = indexAt(item.samples, hi + 1e-9);
+    if (first === end) continue;
+    const next = Math.min(end - 1, indexAt(item.samples, cursor));
+    let sample = item.samples[next];
+    if (next > first && cursor - item.samples[next - 1].ended_s < Math.abs(sample.ended_s - cursor)) {
+      sample = item.samples[next - 1];
+    }
+
+    if (sample.rtt_ms != null) {
+      tag(hoverGroup, "circle", null, {
+        cx: x(sample.ended_s),
+        cy: yMapper(sample.rtt_ms),
+        r: 4.5,
+        fill: item.color,
+        stroke: paper,
+        "stroke-width": 2,
+      });
+    }
+
+    const row = tag(readout, "div", null, {class: "readout-row"});
+    const nameWrap = tag(row, "span", null, {class: "readout-series"});
+    tag(nameWrap, "span", null, {class: "series-swatch", style: `background:${item.color}`});
+    tag(nameWrap, "span", localLabel(item.label));
+
+    const resultText = sample.rtt_ms == null
+      ? t(sample.outcome, sample.outcome === "timeout" ? "超时" : "错误")
+      : display(sample.rtt_ms, " ms");
+    tag(row, "span", `${display(sample.ended_s, " s")} · ${resultText}`, {class: "readout-metric"});
+
+    const extras = [];
+    if (sample.connection != null) {
+      extras.push(`${t("Conn", "连接")} #${sample.connection}${sample.reconnect ? t(" (reconnect)", "（重连）") : ""}`);
+    }
+    if (sample.tcp) {
+      for (const side of ["client", "server"]) {
+        const tcp = sample.tcp[side];
+        const sideLabel = side === "client" ? t("Client", "客户端") : t("Server", "服务端");
+        extras.push(`${sideLabel} ${retransmission(tcp?.retransmissions, tcp?.retransmission_percent)} · SRTT ${display(tcp?.srtt_ms, " ms")} · CWND ${display(tcp?.cwnd_bytes, " B")}`);
+      }
+    }
+    if (sample.server_observed_to_s != null) {
+      extras.push(`${t("Snapshot", "服务端快照")} ${display(sample.server_observed_from_s)}–${display(sample.server_observed_to_s, " s")}`);
+    } else if (sample.telemetry_error) {
+      extras.push(t("Server snapshot failed", "服务端快照失败"));
+    }
+    if (extras.length) tag(row, "span", extras.join(" | "), {class: "readout-detail"});
+  }
+
+  if (!readout.childNodes.length) {
+    tag(readout, "div", t("No samples in this view.", "此范围无样本。"), {class: "readout-empty"});
+  }
+}
+
+function inspectPointer(event) {
+  const bounds = chart.getBoundingClientRect();
+  if (!bounds.width) return;
+  const px = (event.clientX - bounds.left) / bounds.width * chart.viewBox.baseVal.width;
+  inspect(lo + (px - left) / (right - left) * (hi - lo));
+}
+
+chart.addEventListener("pointermove", inspectPointer);
+chart.addEventListener("pointerdown", inspectPointer);
+chart.addEventListener("wheel", event => {
+  if (Math.abs(event.deltaY) < 1) return;
+  event.preventDefault();
+  const delta = event.deltaY < 0 ? 8 : -8;
+  const nextZoom = Math.max(0, Math.min(100, zoom.valueAsNumber + delta));
+  if (nextZoom !== zoom.valueAsNumber) {
+    zoom.value = nextZoom;
+    draw();
+  }
+}, {passive: false});
+
+chart.addEventListener("keydown", event => {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  const direction = event.key === "ArrowLeft" ? -1 : 1;
+  inspect((cursor ?? lo) + direction * (hi - lo) / 100);
+});
+
+for (const control of [zoom, position]) control.addEventListener("input", draw);
+
+document.getElementById("reset").addEventListener("click", () => {
+  zoom.value = position.value = 0;
+  draw();
+});
+
+document.getElementById("export").addEventListener("click", () => {
+  const copy = chart.cloneNode(true);
+  copy.querySelector("#guide")?.remove();
+  copy.querySelector("#hover-dots")?.remove();
+  copy.removeAttribute("tabindex");
+  copy.setAttribute("width", chart.viewBox.baseVal.width);
+  const blob = new Blob([new XMLSerializer().serializeToString(copy)], {type: "image/svg+xml;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "pingflow-comparison.svg";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+if (!speedOnly) {
+  window.addEventListener("resize", draw);
+  draw();
+}
+</script>
+</body>
+</html>
