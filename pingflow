@@ -2118,20 +2118,30 @@ const chart = document.getElementById("chart");
 const readout = document.getElementById("readout");
 const zoom = document.getElementById("zoom");
 const position = document.getElementById("position");
+const nodeSeekShare = document.getElementById("nodeseek-share");
+const hosted = nodeSeekShare.dataset.hosted === "true";
 
 const prefs = new URLSearchParams(location.hash.slice(1));
-const language = prefs.get("lang") || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
+const defaultLanguage = hosted || (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
+const preferredLanguage = prefs.get("lang");
+const language = ["zh", "en"].includes(preferredLanguage) ? preferredLanguage : defaultLanguage;
 const zh = language === "zh";
 const t = (en, cn) => zh ? cn : en;
 document.documentElement.lang = zh ? "zh-CN" : "en";
+document.title = t("PingFlow TCP — Network quality report", "PingFlow TCP · 网络质量报告");
 const preferredTheme = prefs.get("theme");
 let theme = ["light", "dark"].includes(preferredTheme)
   ? preferredTheme : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-const setPreference = (key, value) => { prefs.set(key, value); location.hash = prefs.toString(); };
+function setPreference(key, value) {
+  if (value) prefs.set(key, value);
+  else prefs.delete(key);
+  location.hash = prefs.toString();
+}
 document.getElementById("language").textContent = zh ? "EN" : "中文";
 document.getElementById("language").setAttribute("aria-label", t("Switch to Chinese", "切换到英文"));
 document.getElementById("language").addEventListener("click", () => {
-  setPreference("lang", zh ? "en" : "zh");
+  const next = zh ? "en" : "zh";
+  setPreference("lang", next === defaultLanguage ? null : next);
   location.reload();
 });
 const themeButton = document.getElementById("theme");
@@ -2167,16 +2177,14 @@ document.querySelector("#position").parentNode.firstChild.textContent = t("Posit
 document.getElementById("quality-notes").textContent = t("Red rings indicate observed TCP retransmissions. Server snapshots span adjacent intervals, so nearby events do not prove the cause of a delay spike.", "红圈表示观测到的 TCP 重传。服务端快照覆盖相邻采样间隔；重传与延迟尖峰同时出现，并不直接证明因果关系。");
 chart.setAttribute("aria-label", t("Latency and retransmissions over time. Use arrow keys to inspect.", "延迟与重传时间序列。使用方向键查看样本。"));
 const shareLink = document.getElementById("share-link");
-if (document.getElementById("nodeseek-share").dataset.hosted === "true") {
+if (hosted) {
   shareLink.hidden = false;
   shareLink.textContent = t("Copy link", "复制链接");
   textId("share-link-label", "Select the report link to copy it.", "请选择并复制报告链接。");
   shareLink.addEventListener("click", async () => {
-    const url = new URL(location.href);
-    url.hash = url.search = "";
     const fallback = document.getElementById("share-link-fallback");
     const input = document.getElementById("share-link-text");
-    input.value = url.href;
+    input.value = canonicalReportUrl();
     fallback.hidden = false;
     const copied = await copySelectedText(input);
     fallback.hidden = copied;
@@ -2216,22 +2224,26 @@ async function copySelectedText(input) {
   }
 }
 
+function canonicalReportUrl() {
+  const url = new URL(location.href);
+  url.search = url.hash = "";
+  return url.href;
+}
+
 const timelineNote = document.getElementById("timeline-note");
 timelineNote.textContent = t("Persistent TCP request/response RTT, aligned by elapsed time.", "持久 TCP 连接的请求—响应延迟，按测试经过时间对齐。");
-const nodeSeekShare = document.getElementById("nodeseek-share");
 const families = ["IPv4", "IPv6"].filter(family => document.getElementById("preview-" + family.toLowerCase()));
-if (nodeSeekShare.dataset.hosted === "true" && families.length) {
+if (hosted && families.length) {
   nodeSeekShare.hidden = false;
   document.getElementById("nodeseek-copy").addEventListener("click", async () => {
-    const reportUrl = new URL(location.href);
-    reportUrl.search = reportUrl.hash = "";
+    const reportUrl = canonicalReportUrl();
     const tabs = families.map(family => {
-      const svg = `${reportUrl.href}/${family.toLowerCase()}.svg`;
+      const svg = `${reportUrl}/${family.toLowerCase()}.svg`;
       return `::: tab-item ${family}\n![PingFlow TCP ${family} 测评](${svg})\n:::`;
     });
     const text = document.getElementById("nodeseek-text");
     const status = document.getElementById("nodeseek-status");
-    text.value = `:::: tabs\n${tabs.join("\n\n")}\n::::\n\n报告链接：${reportUrl.href}`;
+    text.value = `:::: tabs\n${tabs.join("\n\n")}\n::::\n\n报告链接：${reportUrl}`;
     text.hidden = false;
     const copied = await copySelectedText(text);
     status.textContent = copied ? "已复制，可粘贴到 NodeSeek。" : "请复制下面的 Markdown。";

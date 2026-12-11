@@ -25,6 +25,7 @@ const hostedReport = new HTMLRewriter().on("#nodeseek-share", {
     element.setAttribute("data-hosted", "true");
   },
 });
+const legacyV2Language = 'const language = prefs.get("lang") || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");';
 
 async function authorized(request, token) {
   const encoder = new TextEncoder();
@@ -133,6 +134,9 @@ export default {
     }
     const report = await env.REPORTS.get(key);
     if (!report) return error(404, "Report not found");
-    return hostedReport.transform(new Response(report.body, { headers: reportHeaders }));
+    // Authenticated V2 reports store HTML snapshots rather than measurement JSON.
+    const html = (await report.text()).replace(legacyV2Language,
+      'const language = prefs.get("lang") === "en" ? "en" : "zh";');
+    return hostedReport.transform(new Response(html, { headers: reportHeaders }));
   },
 };

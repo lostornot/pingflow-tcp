@@ -192,6 +192,8 @@ Version `v0.2.0` includes:
   themes. The theme toggle preserves the chart view and selected series.
 - Hosted links fall back to selectable text if clipboard access is blocked.
   The project link opens in the current tab under the existing report sandbox.
+- Hosted V2 reports default to Chinese. EN switches the current view, and
+  both share buttons copy the report URL without display preferences.
 
 ## Possible next steps
 

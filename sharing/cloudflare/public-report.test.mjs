@@ -3,6 +3,7 @@ import {test} from "node:test";
 
 globalThis.HTMLRewriter ??= class {
   on() { return this; }
+  transform(response) { return response; }
 };
 const {default: worker} = await import("./worker.mjs");
 
@@ -25,7 +26,9 @@ function resource(success = true) {
     PUBLIC_UPLOAD_LIMIT: {limit: async () => ({success})},
     REPORTS: {
       put: async (key, value) => { records.set(key, value); },
-      get: async key => records.has(key) ? {json: async () => JSON.parse(records.get(key))} : null,
+      get: async key => records.has(key)
+        ? {json: async () => JSON.parse(records.get(key)), text: async () => records.get(key)}
+        : null,
     },
   };
 }
@@ -55,6 +58,17 @@ test("token-free measurements yield one report and two static image tabs", async
     assert.match(image.headers.get("content-type"), /image\/svg\+xml/);
     assert.match(await image.text(), /^<svg.*<path /);
   }
+});
+
+test("existing authenticated V2 reports get a Chinese default when served", async () => {
+  const env = resource();
+  const id = "e2d25437-be14-43f1-b91c-6d248047b502";
+  const saved = '<script>const language = prefs.get("lang") || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");</script>';
+  env.records.set(`reports/${id}`, saved);
+  const response = await worker.fetch(new Request(origin + `/reports/${id}`), env);
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /prefs\.get\("lang"\) === "en" \? "en" : "zh"/);
+  assert.equal(env.records.get(`reports/${id}`), saved);
 });
 
 test("public route rejects HTML and invalid reports and enforces the limiter", async () => {

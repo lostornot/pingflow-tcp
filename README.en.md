@@ -22,15 +22,15 @@ At the pre-test `[Y/n]` prompt, press Enter or `y` to publish one masked report 
 
 ## Report V2 example
 
-[Open the dual-stack report](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb#lang=en&theme=light) · Local loopback `--full` measurements
+[Open the dual-stack report](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb) · Local loopback `--full` measurements. Select **EN** for English.
 
 ### Latency and retransmissions
 
-[![IPv4 and IPv6 connection quality and RTT over time](docs/assets/report-v2-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb#lang=en&theme=light)
+[![IPv4 and IPv6 connection quality and RTT over time](docs/assets/report-v2-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb)
 
 ### Bandwidth tests
 
-[![Bidirectional TCP and UDP bandwidth with load RTT for IPv4 and IPv6](docs/assets/report-v2-bandwidth-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb#lang=en&theme=light)
+[![Bidirectional TCP and UDP bandwidth with load RTT for IPv4 and IPv6](docs/assets/report-v2-bandwidth-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb)
 
 ## Common options
 

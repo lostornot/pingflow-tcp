@@ -22,15 +22,15 @@ bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/
 
 ## V2 示例报告
 
-[打开双栈在线报告](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb#lang=zh&theme=light) · 本机回环 `--full` 实测
+[打开双栈在线报告](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb) · 本机回环 `--full` 实测
 
 ### 延迟与重传
 
-[![IPv4 与 IPv6 的连接质量、重传和 RTT 曲线](docs/assets/report-v2-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb#lang=zh&theme=light)
+[![IPv4 与 IPv6 的连接质量、重传和 RTT 曲线](docs/assets/report-v2-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb)
 
 ### 带宽测试
 
-[![IPv4 与 IPv6 的 TCP 单流、多流和 UDP 双向测速及负载 RTT](docs/assets/report-v2-bandwidth-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb#lang=zh&theme=light)
+[![IPv4 与 IPv6 的 TCP 单流、多流和 UDP 双向测速及负载 RTT](docs/assets/report-v2-bandwidth-zh.png)](https://pingflow-reports.applehelpinca-asr.workers.dev/r/78759215-7913-47e8-aa2f-44d1b94b31bb)
 
 ## 常用选项
 
