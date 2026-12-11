@@ -121,7 +121,8 @@ test("root and /i routes serve the short-URL launcher script", async () => {
     assert.match(res.headers.get("content-type"), /shellscript/);
     const body = await res.text();
     assert.match(body, new RegExp(`PINGFLOW_LAUNCHER_URL="${origin}"`));
-    assert.match(body, /exec sh/);
+    assert.match(body, /https:\/\/raw\.githubusercontent\.com\/lostornot\/pingflow-tcp\/main\/i/);
+    assert.match(body, /\nsh "\$TMP_ENTRY" "\$@"\n$/);
   }
 });
 
