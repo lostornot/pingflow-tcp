@@ -1900,7 +1900,11 @@ def confirm_upload(url: str) -> bool:
 def upload_report(url: str, body: bytes, token: Optional[str]) -> str:
     if len(body) > SHARE_MAX_BYTES:
         raise PingFlowError("the shareable report exceeds the upload size limit")
-    headers = {"Content-Type": "text/html; charset=utf-8", "Accept": "application/json"}
+    headers = {
+        "Content-Type": "text/html; charset=utf-8",
+        "Accept": "application/json",
+        "User-Agent": "PingFlow/{}".format(VERSION),
+    }
     if token:
         headers["Authorization"] = "Bearer " + token
     request = Request(url, data=body, headers=headers, method="POST")
