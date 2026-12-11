@@ -28,7 +28,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/
 
 Replace `VPS_HOST` with the address or hostname of your VPS. A hostname uses the first resolved address in each available family. Allow only trusted test clients on TCP 39001 and press Ctrl+C to stop the server when finished.
 
-Omit arguments to open the quick menu for a single-host HTTP Keep-Alive probe or to start a temporary remote server over SSH. [Quick mode usage](docs/USAGE.en.md#quick-mode)
+Omit arguments to open the quick menu: probe TCP connection latency and success rates to regional China Telecom, Unicom and Mobile nodes, or start a temporary remote server over SSH. [Quick mode usage](docs/USAGE.en.md#quick-mode)
 
 At the pre-test `[Y/n]` prompt, press Enter or `y` to publish one masked report after testing. Choose `n` for a local run. Online sharing requires no account and offers a NodeSeek-ready share block.
 
