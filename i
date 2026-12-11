@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-DOWNLOAD_BASE="${PINGFLOW_CDN_BASE:-https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@v0.5.0}"
-EXPECTED_SHA256="1e7d3a215bf36049c6bc32e5f491080ed953a6dba6a18c737a2f4b5dac8dbf72"
+DOWNLOAD_BASE="${PINGFLOW_CDN_BASE:-https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@v0.5.1}"
+EXPECTED_SHA256="b06a8bb9bcceaf4028d9e90755e5ac54c3752c7ea73932ec7baca1e912dfced4"
 
 if [ "${1:-}" = "--run" ]; then
     shift
