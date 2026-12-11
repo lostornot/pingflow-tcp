@@ -31,7 +31,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from xml.etree import ElementTree
 
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 DEFAULT_PORT = 39001
 DEFAULT_PAYLOADS = (32, 1300)
 DEFAULT_DURATION = 20.0

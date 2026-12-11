@@ -151,7 +151,7 @@ Version `v0.2.0` includes:
   single stream. The optional iperf3 listener is managed alongside the echo
   listener on a separate port.
 
-## Changes since v0.4.0
+## Version v0.5.0
 
 - Telemetry v3 adds the endpoint's outgoing TCP segment count. For each side,
   divide its retransmission delta by the sent-segment delta over the same
