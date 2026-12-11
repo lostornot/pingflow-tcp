@@ -29,24 +29,24 @@ Replace `VPS_IP` with your VPS IP address or hostname. The server listens on IPv
 <details>
 <summary>jsDelivr mirror and fish shell</summary>
 
-When GitHub Raw is slow or unavailable, use jsDelivr.
+When GitHub Raw is slow or unavailable, use the pinned v0.6.0 launcher on jsDelivr.
 
 ```bash
 # VPS
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i) -s
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@0883644/i) -s
 
 # Client
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i) -c VPS_IP
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@0883644/i) -c VPS_IP
 ```
 
 In fish or POSIX sh, pipe the launcher to sh.
 
 ```sh
 # VPS
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- -s
+curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@0883644/i | sh -s -- -s
 
 # Client
-curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@main/i | sh -s -- -c VPS_IP
+curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@0883644/i | sh -s -- -c VPS_IP
 ```
 
 </details>
