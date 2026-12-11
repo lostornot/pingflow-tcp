@@ -968,65 +968,68 @@ def run_server(args: argparse.Namespace, iperf: Optional[subprocess.Popen] = Non
     if args.family_mode in ("auto", "both", "ipv6"):
         requested.append((IPv6PingFlowServer, args.bind6, "IPv6"))
 
-    for server_class, bind_host, label in requested:
-        try:
-            server = server_class((bind_host, args.port), PingFlowHandler)
-            server.tcp_nodelay = args.tcp_nodelay
-            servers.append(server)
-        except OSError as exc:
-            listen_errors.append(exc)
-            print(
-                "warning: could not listen on {} {}:{}: {}".format(
-                    label, bind_host, args.port, exc
-                ),
-                file=sys.stderr,
-            )
-
-    if not servers:
-        if listen_errors and all(
-            error.errno == errno.EADDRINUSE for error in listen_errors
-        ):
-            raise PingFlowError(
-                "TCP port {} is already in use; another PingFlow server or "
-                "service may still be running".format(args.port)
-            )
-        raise PingFlowError("could not start any IPv4 or IPv6 listener")
-
-    previous_sighup = None
-    if hasattr(signal, "SIGHUP"):
-        previous_sighup = signal.getsignal(signal.SIGHUP)
-        signal.signal(signal.SIGHUP, stop_server_on_hangup)
-
     threads: List[threading.Thread] = []
     endpoints: List[Tuple[str, str]] = []
-    for server in servers:
-        address = server.server_address
-        family = server.address_family
-        endpoints.append(
-            (family_name(family), format_endpoint(address, family, args.port))
-        )
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        threads.append(thread)
+    stopping = False
 
-    print(SERVER_BANNER_RULE)
-    print("Server listening on TCP port {} (PingFlow {})".format(args.port, VERSION))
-    for label, endpoint in endpoints:
-        print("  {}: {}".format(label, endpoint))
-    print(SERVER_BANNER_RULE)
-    print("TCP_NODELAY: {}".format("on" if args.tcp_nodelay else "off"))
-    print("Press Ctrl+C to stop.", flush=True)
+    def request_shutdown(_signum: int, _frame: Any) -> None:
+        nonlocal stopping
+        stopping = True
+
+    # A connection can succeed as soon as bind and listen return, before
+    # startup has printed the banner or entered the serving loop.
+    previous_sighup = signal.signal(signal.SIGHUP, request_shutdown) if hasattr(signal, "SIGHUP") else None
 
     try:
-        while all(thread.is_alive() for thread in threads):
+        for server_class, bind_host, label in requested:
+            try:
+                server = server_class((bind_host, args.port), PingFlowHandler)
+                server.tcp_nodelay = args.tcp_nodelay
+                servers.append(server)
+            except OSError as exc:
+                listen_errors.append(exc)
+                print(
+                    "warning: could not listen on {} {}:{}: {}".format(
+                        label, bind_host, args.port, exc
+                    ),
+                    file=sys.stderr,
+                )
+
+        if not servers:
+            if listen_errors and all(error.errno == errno.EADDRINUSE for error in listen_errors):
+                raise PingFlowError(
+                    "TCP port {} is already in use; another PingFlow server or "
+                    "service may still be running".format(args.port)
+                )
+            raise PingFlowError("could not start any IPv4 or IPv6 listener")
+
+        for server in servers:
+            endpoints.append((family_name(server.address_family),
+                              format_endpoint(server.server_address, server.address_family, args.port)))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            threads.append(thread)
+
+        print(SERVER_BANNER_RULE)
+        print("Server listening on TCP port {} (PingFlow {})".format(args.port, VERSION))
+        for label, endpoint in endpoints:
+            print("  {}: {}".format(label, endpoint))
+        print(SERVER_BANNER_RULE)
+        print("TCP_NODELAY: {}".format("on" if args.tcp_nodelay else "off"))
+        print("Press Ctrl+C to stop.", flush=True)
+
+        while not stopping and all(thread.is_alive() for thread in threads):
             if iperf is not None and iperf.poll() is not None:
                 raise PingFlowError("iperf3 listener stopped (exit {})".format(iperf.returncode))
             time.sleep(0.5)
     except KeyboardInterrupt:
-        print("\nStopping PingFlow server...")
+        stopping = True
     finally:
-        for server in servers:
+        if stopping:
+            print("\nStopping PingFlow server...")
+        for server in servers[:len(threads)]:
             server.shutdown()
+        for server in servers:
             server.server_close()
         for thread in threads:
             thread.join(timeout=2.0)
