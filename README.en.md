@@ -1,19 +1,29 @@
 # PingFlow TCP
 
-Measure TCP connection setup and persistent request-response latency from your device to a VPS. One report compares IPv4, IPv6, tail latency, retransmissions, and optional bandwidth.
+**Measure your experience, not just the network.**
+
+PingFlow TCP is a lightweight end-to-end network diagnostic tool for the real connection between your device and your VPS.
 
 [简体中文](README.md) · [Usage guide and mirrors](docs/USAGE.en.md) · [Releases](https://github.com/lostornot/pingflow-tcp/releases)
 
+## Why PingFlow TCP?
+
+- **Fast benchmark nodes do not guarantee a fast connection to you.** Measure the actual path from your own device and ISP to your VPS, rather than relying on probes from another location.
+- **Low ping does not guarantee responsive TCP flows.** Compare connection setup with persistent request-response RTT using 32 B and 1300 B application payloads by default. Tail latency (P95/P99), timelines, endpoint retransmissions and reconnects reveal intermittent stalls.
+- **High throughput does not guarantee smooth interaction.** Optionally test bidirectional TCP single-stream, eight-stream and UDP throughput, inspect retransmissions, UDP loss and jitter, and compare idle versus loaded latency (bufferbloat).
+
+Complementary to ping, TCPing, NodeQuality, TcpQuality and iperf3: combine connection quality, bandwidth and shareable visual reports for **your own path**. The basic test uses only the Python standard library and requires no installation.
+
 ## Quick start
 
-Use Bash or Zsh on Linux or macOS with Python 3.8+ and curl.
+Use Bash or Zsh on Linux or macOS with Python 3.8+ and curl. The commands below use the pinned jsDelivr launcher.
 
 ```bash
 # VPS
-bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -s
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -s
 
 # Client
-bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -c VPS_HOST
+bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -c VPS_HOST
 ```
 
 Replace `VPS_HOST` with the address or hostname of your VPS. A hostname uses the first resolved address in each available family. Allow only trusted test clients on TCP 39001 and press Ctrl+C to stop the server when finished.

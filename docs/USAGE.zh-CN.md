@@ -4,17 +4,17 @@
 
 ## 备用启动入口
 
-GitHub Raw 下载较慢时，可用 jsDelivr 的固定版本。Bash 和 Zsh 使用第一组命令，fish 和 POSIX sh 使用第二组。
+若无法访问 jsDelivr，可在 Bash 或 Zsh 中使用 GitHub Raw 入口。
 
 ```bash
 # VPS
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -s
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -s
 
 # 客户端
-bash <(curl -fsSL https://cdn.jsdelivr.net/gh/lostornot/pingflow-tcp@9fd9d6e/i) -c VPS_IP
+bash <(curl -fsSL https://raw.githubusercontent.com/lostornot/pingflow-tcp/main/i) -c VPS_IP
 ```
 
-使用 fish 或 POSIX sh 时，可以把入口脚本传给 sh。
+使用 fish 或 POSIX sh 时，把 jsDelivr 入口脚本传给 sh。
 
 ```sh
 # VPS

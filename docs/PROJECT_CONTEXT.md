@@ -85,6 +85,9 @@ loss.
 - The short `i` entrypoint downloads an immutable tagged program through
   jsDelivr, validates its embedded SHA-256, and runs it without contacting
   GitHub from the user's machine.
+- List the tested, commit-pinned jsDelivr launcher first in both READMEs and
+  keep GitHub Raw in the usage guides as the fallback. Refresh the pinned
+  launcher URLs in the READMEs and guides with each release.
 - A `v*` tag runs tests and publishes `pingflow`, `install.sh`, and
   `SHA256SUMS`.
 - Continuous integration covers Linux and macOS with Python 3.8 and 3.12.
