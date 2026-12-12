@@ -1,5 +1,6 @@
 import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 
@@ -364,6 +366,7 @@ class PingFlowIntegrationTests(unittest.TestCase):
                        "-n", "5", "-i", "0.075", "--connect-count", "1", "--warmup", "0", "--no-upload"]
             completed = subprocess.run(command, capture_output=True, text=True, cwd=directory, timeout=10)
             self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn("may contain full IP addresses", completed.stderr)
             self.assertIn("2 target(s), up to 2 in parallel", completed.stdout)
             self.assertIn("PingFlow TCP - Test Complete", completed.stdout)
             self.assertIn("peak scale", completed.stdout)
@@ -401,6 +404,11 @@ class PingFlowIntegrationTests(unittest.TestCase):
             with open(os.path.join(bundle, "samples.csv"), encoding="utf-8", newline="") as file:
                 rows = list(csv.DictReader(file))
             self.assertEqual(len(rows), 22)
+            for address in (f"127.0.0.1:{port}", f"[::1]:{port}"):
+                self.assertIn(address, {row["target"] for row in rows})
+                self.assertIn(address, {result["target"] for result in results})
+                self.assertNotIn(address, json.dumps(report))
+                self.assertNotIn(address, svg)
 
             module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
             results[0]["label"] = "private-host.example"
@@ -543,6 +551,29 @@ class PingFlowIntegrationTests(unittest.TestCase):
             if process.poll() is None:
                 process.terminate()
                 process.communicate(timeout=3)
+
+
+class ExportPrivacyTests(unittest.TestCase):
+    def test_raw_exports_warn_on_stderr_without_changing_stdout(self):
+        module = runpy.run_path(PINGFLOW, run_name="pingflow_test")
+        parser = module["build_parser"]()
+        for outputs in (["--json-file", "samples.json"], ["--csv", "samples.csv"],
+                        ["--html", "report.html", "--svg", "chart.svg"]):
+            with self.subTest(outputs=outputs):
+                args = parser.parse_args(["-c", "127.0.0.1", "--json", "--no-report"] + outputs)
+                module["validate_args"](parser, args)
+                stdout, stderr = io.StringIO(), io.StringIO()
+                save = module["save_client_outputs"]
+                with patch.dict(save.__globals__, {"write_artifact": lambda *args: None,
+                                                    "write_visual_reports": lambda *args: None}), \
+                        redirect_stdout(stdout), redirect_stderr(stderr):
+                    save(args, {})
+                self.assertEqual(stdout.getvalue(), "")
+                if outputs[0] in ("--json-file", "--csv"):
+                    self.assertIn("may contain full IP addresses", stderr.getvalue())
+                    self.assertEqual(stderr.getvalue().count("Privacy:"), 1)
+                else:
+                    self.assertEqual(stderr.getvalue(), "")
 
 
 class SharingTests(unittest.TestCase):

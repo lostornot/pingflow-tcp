@@ -181,6 +181,8 @@ pingflow -c 203.0.113.10,203.0.113.20,2001:db8::10
 
 最多同时测 8 个目标，每个目标内部串行测 32 B 和 1300 B。所有线路使用同一个计时起点。终端显示最近 40 个区间的 RTT 峰值和双端重传增量。结束时会在 `pingflow-reports/` 下新建一个时间戳目录，保存 `report.html`、`chart.svg`、`samples.json` 和 `samples.csv`。个别目标失败时，报告仍会保存其他目标的结果。
 
+**对外分享请用 `report.html`、`chart.svg` 或在线报告链接。** `samples.json`、`samples.csv` 是原始数据，可能包含完整的被测目标 IP；带宽测试的原始 JSON 还可能包含测速端的连接地址。不要直接分享整套输出目录。
+
 Linux 使用 `TCP_INFO`，macOS 使用 `TCP_CONNECTION_INFO`。`-i 1` 会在每次采样及遥测结束后再等待一秒。
 
 | 指标 | 口径 |
