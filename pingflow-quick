@@ -498,7 +498,7 @@ def decide_probe_upload(no_upload: bool, yes: bool, prompt_fn=read_terminal) -> 
     if yes:
         return True
     try:
-        answer = prompt_fn("\n测试完成后上传脱敏报告？[Y/n] ").strip().lower()
+        answer = prompt_fn("\n生成在线分享链接需要上传脱敏测试结果，报告可通过链接公开访问。\n是否生成在线报告？[Y/n] ").strip().lower()
         return answer in ("", "y", "yes")
     except (EOFError, OSError):
         return False
@@ -523,17 +523,6 @@ def upload_public_report(report: Dict[str, Any], upload_url: str = PUBLIC_REPORT
     except (urllib.error.URLError, ValueError, OSError) as exc:
         print("上传在线报告失败：{}".format(exc), file=sys.stderr)
         return None
-
-
-def print_nodeseek_markdown(report_url: str, families: Sequence[str], measurement: str = "HTTP Keep-Alive") -> None:
-    tabs = []
-    for fam in families:
-        tabs.append("::: tab-item {0}\n![PingFlow TCP {3} {0} 测评]({1}/{2}.svg)\n:::".format(
-            fam, report_url, fam.lower(), measurement
-        ))
-    print("\n--- NodeSeek 论坛分享代码（直接复制发帖）---")
-    print(":::: tabs\n{}\n::::\n\n报告链接：{}".format("\n\n".join(tabs), report_url))
-    print("--------------------------------------------")
 
 
 def probe_domestic_target(node, count: int, timeout: float, clock: float) -> Dict[str, Any]:
@@ -587,7 +576,7 @@ def run_domestic_probe(args: argparse.Namespace) -> int:
     should_upload = decide_probe_upload(args.no_upload, args.yes)
     print("PingFlow TCP · 国内三网 TCP 建连探测（{} 地区，{} 节点，每节点 {} 次）".format(
         len(regions), len(nodes), args.count))
-    print("节点来源：TcpQuality getNodes；仅测建连 RTT 与成功率，不测长连接重传或带宽。")
+    print("仅测 TCP 建连延迟与成功率。")
     clock = time.perf_counter()
     with ThreadPoolExecutor(max_workers=DOMESTIC_CONNECT_WORKERS) as pool:
         series = list(pool.map(lambda node: probe_domestic_target(node, args.count, args.timeout, clock), nodes))
@@ -604,13 +593,11 @@ def run_domestic_probe(args: argparse.Namespace) -> int:
     output = Path("pingflow-domestic-{}.json".format(time.time_ns()))
     with output.open("x", encoding="utf-8") as handle:
         json.dump(report, handle, ensure_ascii=False, indent=2)
-    print("本地脱敏数据：{}".format(output))
-    if should_upload:
-        url = upload_public_report(report, args.upload_url or PUBLIC_REPORT_URL)
-        if url:
-            print("在线报告链接（国内三网 TCP 建连探测）：{}".format(url))
-            families = [f for f in ("IPv4", "IPv6") if any(i["family"] == f for i in series)]
-            print_nodeseek_markdown(url, families, "国内三网 TCP 建连")
+    url = upload_public_report(report, args.upload_url or PUBLIC_REPORT_URL) if should_upload else None
+    if url:
+        print("\n报告链接：{}".format(url))
+    else:
+        print("\n本地脱敏数据：{}".format(output))
     return 0 if any(item["completed"] for item in series) else 1
 
 
@@ -691,10 +678,7 @@ def run_probe_mode(args: argparse.Namespace) -> int:
     if should_upload:
         url = upload_public_report(report, args.upload_url or PUBLIC_REPORT_URL)
         if url:
-            print("\n在线报告链接（HTTP Keep-Alive 探测）：{}".format(url))
-            fams = [f for f in ("IPv4", "IPv6") if any(s["family"] == f for s in series)]
-            if fams:
-                print_nodeseek_markdown(url, fams)
+            print("\n报告链接：{}".format(url))
     return 0
 
 

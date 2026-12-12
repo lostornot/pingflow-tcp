@@ -1915,7 +1915,8 @@ def saved_share_config() -> Tuple[Optional[str], Optional[str]]:
 
 
 def confirm_upload(url: str) -> bool:
-    prompt = ("\nUpload one masked report to {} after the test? [Y/n] "
+    prompt = ("\nGenerating an online share link requires uploading masked test results to {}. "
+              "Anyone with the link can view the report.\nGenerate an online report? [Y/n] "
               .format(urlsplit(url).netloc))
     try:
         # Download-and-run launchers use stdin to load the Python program.

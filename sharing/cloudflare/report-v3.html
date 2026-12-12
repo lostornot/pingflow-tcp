@@ -1541,7 +1541,7 @@ if (isDomestic) {
   textId("report-title", "China · Three-carrier TCP connect report", "国内三网 · TCP 建连探测");
   textId("timeline-note", "Single-host connection probes to regional Chinese carrier nodes. No persistent-flow or throughput measurement.", "单机探测国内不同地区的三网节点，测量 TCP 建连耗时与成功率；不代表长连接重传或带宽。");
   textId("summary-title", "Regional comparison", "各地区三网对比");
-  textId("footer-note", "Node inventory: TcpQuality getNodes. Independent measurement; not affiliated with TcpQuality.", "节点清单来源：TcpQuality getNodes。独立测量，非 TcpQuality 官方项目。");
+  textId("footer-note", "TCP connection probes only; results do not represent carrier-wide performance.", "仅测 TCP 建连，不代表运营商整体质量。");
   document.getElementById("quality-panel").hidden = true;
   document.getElementById("quality-notes").hidden = true;
   document.getElementById("bandwidth").hidden = true;

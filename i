@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
 
-DOWNLOAD_BASE="${PINGFLOW_DOWNLOAD_BASE:-${PINGFLOW_CDN_BASE:-https://raw.githubusercontent.com/lostornot/pingflow-tcp/b83c9e876affbe6a1c7fa6bf4371b3371d2d15c4}}"
-EXPECTED_SHA256="1c658e972593424ef3a73fe6f1ae4be581e2f9285a74a672dd04a11ec67e460e"
-EXPECTED_QUICK_SHA256="11a700dd5807b5ba0c493bbd6b5ed56bc5e9f88df45536be53bfa01d146c4c1d"
+DOWNLOAD_BASE="${PINGFLOW_DOWNLOAD_BASE:-${PINGFLOW_CDN_BASE:-https://raw.githubusercontent.com/lostornot/pingflow-tcp/136f0edc5003f2c583f8190e26de070d26079002}}"
+EXPECTED_SHA256="d436838214c3e820ad1e3e1c56cae43d51e60081a200f62fd1b5c5bdae9c5fdf"
+EXPECTED_QUICK_SHA256="75928a306eae8e3792be55e34c9df16ff75331b765d2b308ea3ada0442a9294b"
 
 if [ "${1:-}" = "--run" ]; then
     shift
