@@ -174,11 +174,12 @@ test("domestic TCP connect reports keep failed nodes, recalculate percentiles an
   assert.equal(report.series[1].completed, 0);
   const html = await (await worker.fetch(new Request(url), env)).text();
   assert.match(html,/国内三网 · TCP 建连探测/);
+  assert.doesNotMatch(html,/TcpQuality|getNodes/);
   const svg = await (await worker.fetch(new Request(url+"/ipv4.svg"),env)).text();
   assert.match(svg,/国内三网 TCP 建连探测/);
   assert.match(svg,/30 \/ 39 \/ 39.8/);
   assert.match(svg,/不可达/);
-  assert.doesNotMatch(svg,/双端重传/);
+  assert.doesNotMatch(svg,/双端重传|TcpQuality|getNodes/);
   const duplicate = {...input,series:[input.series[0],input.series[0]]};
   assert.equal((await upload(duplicate,env)).status,400);
 });
