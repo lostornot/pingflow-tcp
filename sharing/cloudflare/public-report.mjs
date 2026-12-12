@@ -157,28 +157,75 @@ const targetInChinese = label => label.replace(/(^| · )Target(?= (?:\d+ \/|\/))
 function domesticChart(report, family) {
   const series = report.series.filter(item => item.family === family);
   const regions = [...new Set(series.map(item => item.region))];
-  const width = 980, left = 42, top = 130, rowHeight = 62, height = top + regions.length * rowHeight + 70;
+  const width = 980, left = 36, rowHeight = 28, top = 148;
+  const height = top + regions.length * rowHeight + 76;
   const parts = [];
-  const text = (value,x,y,size=14,fill="#172525",weight=400) =>
-    parts.push(`<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" font-weight="${weight}">${xml(value)}</text>`);
-  text("PingFlow TCP · 国内三网 TCP 建连探测 · " + family,left,44,26,"#172525",700);
-  text("每格：P50 / P95 / P99（ms） · 建连成功次数 / 尝试次数",left,73,15,"#465b57");
-  text("地区",left,111,16,"#172525",700);
-  domesticCarriers.forEach((carrier,i)=>text(carrier,155+i*270,111,16,"#172525",700));
-  for (const [index,region] of regions.entries()) {
+  const text = (value, x, y, size = 13, fill = "#cbd5e1", weight = 500, anchor = "start") =>
+    parts.push(`<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" font-weight="${weight}" text-anchor="${anchor}">${xml(value)}</text>`);
+
+  let good = 0, warn = 0, bad = 0;
+  for (const s of series) {
+    if (!s.completed || (s.median != null && s.median > 240)) bad++;
+    else if (s.completed < s.attempted || (s.median != null && s.median > 150)) warn++;
+    else good++;
+  }
+
+  text(`PingFlow TCP · 国内三网 TCP 建连探测 · ${family}`, width / 2, 38, 20, "#a5b4fc", 700, "middle");
+  text("每格：P50 / P95 / P99（ms）与建连成功次数", width / 2, 60, 12, "#94a3b8", 400, "middle");
+  parts.push(`<line x1="${left}" x2="${width - left}" y1="74" y2="74" stroke="#3b4252" stroke-dasharray="2 4"/>`);
+
+  text("统计摘要：", width / 2 - 145, 97, 13, "#94a3b8", 500, "end");
+  text(`正常: ${good}`, width / 2 - 130, 97, 13, "#50fa7b", 700, "start");
+  text(`一般: ${warn}`, width / 2 - 20, 97, 13, "#f1c46b", 700, "start");
+  text(`异常: ${bad}`, width / 2 + 95, 97, 13, "#ff6b81", 700, "start");
+
+  text("三网概览", left, 128, 13, "#94a3b8", 600, "start");
+  const colStarts = [150, 428, 706];
+  domesticCarriers.forEach((carrier, i) => {
+    if (i > 0) text("/", colStarts[i] - 24, 128, 13, "#475569", 500, "middle");
+    text(carrier, colStarts[i] + 105, 128, 13, "#e2e8f0", 700, "middle");
+  });
+  parts.push(`<line x1="${left}" x2="${width - left}" y1="136" y2="136" stroke="#2e3446"/>`);
+
+  const msColor = v => v == null ? "#94a3b8" : (v <= 150 ? "#50fa7b" : (v <= 240 ? "#f1c46b" : "#ff6b81"));
+  for (const [index, region] of regions.entries()) {
     const y = top + index * rowHeight;
-    parts.push(`<rect x="28" y="${y-10}" width="924" height="60" rx="6" fill="${index%2?"#f1f5f8":"#ffffff"}"/>`);
-    text(region,left,y+22,16,"#172525",600);
-    domesticCarriers.forEach((carrier,i)=>{
-      const item = series.find(s=>s.region===region && s.carrier===carrier), x=155+i*270;
-      if (!item) { text("未提供",x,y+22,14,"#65758b"); return; }
-      const success = item.completed === item.attempted;
-      text(item.completed ? [item.median,item.p95,item.p99].map(v=>metric(v)).join(" / ") : "不可达",x,y+16,17,item.completed?"#172525":"#b03023",600);
-      text(`成功 ${item.completed}/${item.attempted}`,x,y+38,13,success?"#08775b":"#a14a14");
+    if (index % 2 === 1) {
+      parts.push(`<rect x="${left - 8}" y="${y - 17}" width="${width - (left - 8) * 2}" height="${rowHeight}" rx="4" fill="#232536"/>`);
+    }
+    text(region, left, y + 2, 13, "#cbd5e1", 500, "start");
+    domesticCarriers.forEach((carrier, i) => {
+      const x = colStarts[i];
+      if (i > 0) text("/", x - 24, y + 2, 13, "#475569", 400, "middle");
+      const item = series.find(s => s.region === region && s.carrier === carrier);
+      if (!item) {
+        text("—", x + 105, y + 2, 13, "#64748b", 400, "middle");
+        return;
+      }
+      const okAll = item.completed === item.attempted;
+      const rateColor = !item.completed ? "#ff6b81" : (okAll ? "#50fa7b" : "#f1c46b");
+      if (!item.completed) {
+        text("不可达", x + 150, y + 2, 13, "#ff6b81", 600, "end");
+        text(`0/${item.attempted}`, x + 215, y + 2, 12, "#ff6b81", 600, "end");
+      } else {
+        const tri = [item.median, item.p95, item.p99].map(v => metric(v)).join(" / ");
+        text(tri, x + 162, y + 2, 12.5, msColor(item.median), 600, "end");
+        text(`${item.completed}/${item.attempted}`, x + 218, y + 2, 12, rateColor, 600, "end");
+      }
     });
   }
-  text("仅建连探测，不代表 TCP 长连接、丢包率或运营商整体质量。",left,height-23,12,"#465b57");
-  return `<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><title>国内三网 TCP 建连探测 · ${family}</title><rect width="${width}" height="${height}" fill="#f8fbfa"/><g font-family="system-ui,'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif">${parts.join("")}</g></svg>`;
+
+  const legY = height - 42;
+  parts.push(`<line x1="${left}" x2="${width - left}" y1="${legY - 18}" y2="${legY - 18}" stroke="#3b4252" stroke-dasharray="2 4"/>`);
+  parts.push(`<circle cx="198" cy="${legY - 4}" r="4" fill="#50fa7b"/>`);
+  text("正常: 全成功 / ≤150ms", 208, legY, 12, "#cbd5e1", 500, "start");
+  parts.push(`<circle cx="408" cy="${legY - 4}" r="4" fill="#f1c46b"/>`);
+  text("一般: 部分失败 / 151–240ms", 418, legY, 12, "#cbd5e1", 500, "start");
+  parts.push(`<circle cx="640" cy="${legY - 4}" r="4" fill="#ff6b81"/>`);
+  text("异常: 不可达 / >240ms", 650, legY, 12, "#cbd5e1", 500, "start");
+  text("仅测 TCP 建连，不代表 TCP 长连接、丢包率或运营商整体质量。", width / 2, height - 15, 11, "#64748b", 400, "middle");
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><title>国内三网 TCP 建连探测 · ${family}</title><rect width="${width}" height="${height}" rx="10" fill="#1e1f2e"/><g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'PingFang SC','Microsoft YaHei',monospace">${parts.join("")}</g></svg>`;
 }
 
 export function publicChart(report, family) {

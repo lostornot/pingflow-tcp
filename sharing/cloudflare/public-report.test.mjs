@@ -179,6 +179,10 @@ test("domestic TCP connect reports keep failed nodes, recalculate percentiles an
   assert.match(svg,/国内三网 TCP 建连探测/);
   assert.match(svg,/30 \/ 39 \/ 39.8/);
   assert.match(svg,/不可达/);
+  assert.match(svg,/统计摘要：/);
+  assert.match(svg,/正常: 0/);
+  assert.match(svg,/一般: 1/);
+  assert.match(svg,/异常: 1/);
   assert.doesNotMatch(svg,/双端重传|TcpQuality|getNodes/);
   const duplicate = {...input,series:[input.series[0],input.series[0]]};
   assert.equal((await upload(duplicate,env)).status,400);

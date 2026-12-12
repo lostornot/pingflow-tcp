@@ -1215,21 +1215,240 @@
     }
   }
 
-.domestic-wrap { display:grid; gap:16px; }
-.domestic-panel { padding:18px; border-radius:14px; background:var(--surface); border:1px solid var(--border, #dbe3ea); }
-.domestic-panel h3 { margin:0 0 12px; font-size:17px; }
-.domestic-scroll { overflow-x:auto; }
-.domestic-table { border-collapse:collapse; width:100%; min-width:530px; font-variant-numeric:tabular-nums; }
-.domestic-table th,.domestic-table td { border-bottom:1px solid var(--border, #dbe3ea); text-align:left; padding:11px 9px; }
-.domestic-table th { font-size:13px; font-weight:650; }
-.domestic-table td { font-size:13px; }
-.domestic-table td strong { display:block; font-size:15px; font-weight:650; white-space:nowrap; }
-.domestic-table small { display:block; margin-top:4px; color:var(--muted,#718095); font-size:11px; }
-.domestic-table td[data-state="failed"] strong { color:#d45545; }
-.domestic-table td[data-state="partial"] small { color:#bb8129; }
-.domestic-table td[data-state="ok"] small { color:#15866b; }
-.domestic-note { font-size:12px; color:var(--muted,#718095); margin:4px 0 16px; }
-@media(max-width:550px) { .domestic-panel { padding:10px; } .domestic-table { min-width:470px; } .domestic-table td,.domestic-table th { padding:9px 5px; } .domestic-table td strong { font-size:13px; } }
+/* Domestic three-carrier high-density one-screen matrix */
+body.is-domestic .hero,
+body.is-domestic #kpi-strip,
+body.is-domestic #summary-section > .section-bar {
+  display: none !important;
+}
+body.is-domestic .masthead {
+  padding: 10px 0;
+}
+body.is-domestic .shell {
+  max-width: 1020px;
+  padding-bottom: 28px;
+}
+.domestic-wrap {
+  margin-top: 14px;
+  display: grid;
+  gap: 14px;
+}
+.domestic-board {
+  padding: 18px 22px 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-md);
+}
+:root[data-theme="dark"] body.is-domestic {
+  background-color: #13141f;
+  background-image: none;
+}
+:root[data-theme="dark"] .domestic-board {
+  background: #1e1f2e;
+  border-color: rgba(148, 163, 184, 0.14);
+}
+.domestic-head {
+  text-align: center;
+  padding-bottom: 10px;
+  border-bottom: 1px dotted var(--line-strong);
+}
+.domestic-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+:root[data-theme="dark"] .domestic-head h2 {
+  color: #a5b4fc;
+}
+.domestic-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.domestic-summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.domestic-summary-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+.dom-tabs {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin: 2px 0 10px;
+}
+.dom-good { color: var(--good); }
+.dom-warn { color: var(--warn); }
+.dom-bad { color: var(--red); }
+.dom-muted { color: var(--muted); }
+:root[data-theme="dark"] .dom-good { color: #50fa7b; }
+:root[data-theme="dark"] .dom-warn { color: #f1c46b; }
+:root[data-theme="dark"] .dom-bad { color: #ff6b81; }
+.domestic-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.domestic-table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 680px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.32;
+}
+.domestic-table thead th {
+  padding: 5px 6px 6px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink-2);
+  text-align: center;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.domestic-table thead th.col-region {
+  text-align: left;
+  padding-left: 4px;
+  color: var(--muted);
+}
+.domestic-table thead tr.subhead th {
+  padding: 3px 6px 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--muted);
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.domestic-table tbody tr.region-row {
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+.domestic-table tbody tr.region-row:hover {
+  background: rgba(148, 163, 184, 0.08);
+}
+.domestic-table tbody tr.region-row.is-open {
+  background: var(--accent-soft);
+}
+.domestic-table tbody th {
+  padding: 3.5px 8px 3.5px 4px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-2);
+  text-align: left;
+  white-space: nowrap;
+}
+:root[data-theme="dark"] .domestic-table tbody th {
+  color: #cbd5e1;
+}
+.domestic-table tbody td {
+  padding: 3.5px 6px;
+  text-align: right;
+  white-space: nowrap;
+}
+.domestic-table td.col-sep,
+.domestic-table th.col-sep {
+  width: 16px;
+  padding: 0 4px;
+  text-align: center;
+  color: var(--line-strong);
+  user-select: none;
+}
+.domestic-table td.cell-p50 {
+  font-weight: 600;
+}
+.domestic-table td.cell-p99 {
+  font-size: 12px;
+  opacity: 0.82;
+}
+.domestic-table td.cell-rate {
+  font-size: 12px;
+  font-weight: 600;
+}
+.domestic-table tr.detail-row td {
+  padding: 7px 10px 9px;
+  text-align: left;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--ink-2);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+:root[data-theme="dark"] .domestic-table tr.detail-row td {
+  background: rgba(15, 23, 42, 0.45);
+}
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.detail-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.detail-card strong {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--ink);
+}
+.domestic-legend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dotted var(--line-strong);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.dom-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dom-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.dom-dot.good { background: var(--good); }
+.dom-dot.warn { background: var(--warn); }
+.dom-dot.bad { background: var(--red); }
+:root[data-theme="dark"] .dom-dot.good { background: #50fa7b; }
+:root[data-theme="dark"] .dom-dot.warn { background: #f1c46b; }
+:root[data-theme="dark"] .dom-dot.bad { background: #ff6b81; }
+.domestic-note {
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin: 8px 0 0;
+}
+@media (max-width: 720px) {
+  .domestic-board { padding: 12px 10px 10px; }
+  .domestic-table { font-size: 12px; min-width: 580px; }
+  .domestic-table tbody th { font-size: 12px; }
+  .detail-grid { grid-template-columns: 1fr; }
+}
 </style>
 </head>
 <body>
@@ -1357,10 +1576,11 @@ const t = (en, cn) => zh ? cn : en;
 document.documentElement.lang = zh ? "zh-CN" : "en";
 document.title = t("PingFlow TCP — Network Quality Report", "PingFlow TCP · 网络质量报告");
 
+const isDomestic = data.measurement_type === "tcp_connect";
 const preferredTheme = prefs.get("theme");
 let theme = ["light", "dark"].includes(preferredTheme)
   ? preferredTheme
-  : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  : (isDomestic ? "dark" : (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
 
 let scaleMode = "linear";
 let showRefLines = true;
@@ -1536,8 +1756,8 @@ if (hosted && families.length) {
   });
 }
 
-const isDomestic = data.measurement_type === "tcp_connect";
 if (isDomestic) {
+  document.body.classList.add("is-domestic");
   textId("report-title", "China · Three-carrier TCP connect report", "国内三网 · TCP 建连探测");
   textId("timeline-note", "Single-host connection probes to regional Chinese carrier nodes. No persistent-flow or throughput measurement.", "单机探测国内不同地区的三网节点，测量 TCP 建连耗时与成功率；不代表长连接重传或带宽。");
   textId("summary-title", "Regional comparison", "各地区三网对比");
@@ -1545,49 +1765,164 @@ if (isDomestic) {
   document.getElementById("quality-panel").hidden = true;
   document.getElementById("quality-notes").hidden = true;
   document.getElementById("bandwidth").hidden = true;
+
   const regionNames = {"北京":"Beijing","天津":"Tianjin","河北":"Hebei","山西":"Shanxi","内蒙古":"Inner Mongolia","辽宁":"Liaoning","吉林":"Jilin","黑龙江":"Heilongjiang","上海":"Shanghai","江苏":"Jiangsu","浙江":"Zhejiang","安徽":"Anhui","福建":"Fujian","江西":"Jiangxi","山东":"Shandong","河南":"Henan","湖北":"Hubei","湖南":"Hunan","广东":"Guangdong","广西":"Guangxi","海南":"Hainan","重庆":"Chongqing","四川":"Sichuan","贵州":"Guizhou","云南":"Yunnan","西藏":"Tibet","陕西":"Shaanxi","甘肃":"Gansu","青海":"Qinghai","宁夏":"Ningxia","新疆":"Xinjiang"};
   const carrierNames = {"电信":"Telecom","联通":"Unicom","移动":"Mobile"};
   const carriers = Object.keys(carrierNames);
   const regionList = [...new Set(data.series.map(s => s.region))];
-  const fams = ["IPv4","IPv6"].filter(f => data.series.some(s => s.family === f));
-  const attempts = data.series.reduce((a,s)=>a+s.attempted,0);
-  const successes = data.series.reduce((a,s)=>a+s.completed,0);
-  const strip = document.getElementById("kpi-strip");
-  for (const [label,value,sub] of [
-    [t("Regions","测试地区"), regionList.length, t("Regional inventory","省级节点")],
-    [t("Nodes","测试节点"), data.series.length, fams.join(" / ")],
-    [t("Successful connects","建连成功"), `${successes}/${attempts}`, t("Not packet loss","非 IP 丢包率")],
-  ]) {
-    const card=tag(strip,"div",null,{class:"kpi-card"});
-    tag(card,"div",label,{class:"kpi-label"});
-    tag(card,"div",String(value),{class:"kpi-value"});
-    tag(card,"div",sub,{class:"kpi-sub"});
-  }
-  const container=document.getElementById("series");
-  container.className="domestic-wrap";
-  tag(container,"p",t("Each cell: P50 / P95 / P99 (ms), followed by successful attempts. Small sample percentiles are descriptive only. Unreachable may include local routing or firewall failures.","每格：P50 / P95 / P99（ms），下方为成功次数/尝试次数。少量样本的百分位仅供参考；不可达也可能由本地路由或防火墙造成。"),{class:"domestic-note"});
-  for (const family of fams) {
-    const panel=tag(container,"section",null,{class:"domestic-panel"});
-    tag(panel,"h3",family);
-    const scroll=tag(panel,"div",null,{class:"domestic-scroll",tabindex:"0","aria-label":family});
-    const table=tag(scroll,"table",null,{class:"domestic-table"});
-    const header=tag(tag(table,"thead"),"tr");
-    tag(header,"th",t("Region","地区"),{scope:"col"});
-    for (const carrier of carriers) tag(header,"th",t(carrierNames[carrier],carrier),{scope:"col"});
-    const tbody=tag(table,"tbody");
+  const fams = ["IPv4", "IPv6"].filter(f => data.series.some(s => s.family === f));
+
+  const nodeGrade = item => {
+    if (!item || !item.completed) return "bad";
+    if (item.median != null && item.median > 240) return "bad";
+    if (item.completed < item.attempted || (item.median != null && item.median > 150)) return "warn";
+    return "good";
+  };
+  const msTone = ms => ms == null ? "dom-muted" : (ms <= 150 ? "dom-good" : (ms <= 240 ? "dom-warn" : "dom-bad"));
+  const rateTone = item => !item || !item.completed ? "dom-bad" : (item.completed === item.attempted ? "dom-good" : "dom-warn");
+  const fmtMs = v => v == null ? "—" : `${Math.round(v)}ms`;
+
+  const container = document.getElementById("series");
+  container.className = "domestic-wrap";
+  const board = tag(container, "section", null, {class: "domestic-board"});
+
+  const head = tag(board, "div", null, {class: "domestic-head"});
+  tag(head, "h2", t("PingFlow TCP · China Three-Carrier TCP Connect", "PingFlow TCP · 国内三网 TCP 建连探测"));
+  tag(head, "p", t(
+    "Regional TCP connect latency & success rate · Click any province row for P50 / P95 / P99 details",
+    "省级三网节点 TCP 建连耗时与成功率 · 点击任意省份展开 P50 / P95 / P99 明细"
+  ), {class: "domestic-sub"});
+
+  const summaryBar = tag(board, "div", null, {class: "domestic-summary"});
+  const tabsWrap = tag(board, "div", null, {class: "dom-tabs", hidden: fams.length <= 1 ? "" : null});
+  const scroll = tag(board, "div", null, {class: "domestic-scroll", tabindex: "0"});
+
+  let activeFamily = fams[0] || "IPv4";
+  let openRegion = null;
+
+  function renderFamily(family) {
+    activeFamily = family;
+    const famSeries = data.series.filter(s => s.family === family);
+    let good = 0, warn = 0, bad = 0;
+    for (const s of famSeries) {
+      const g = nodeGrade(s);
+      if (g === "good") good++;
+      else if (g === "warn") warn++;
+      else bad++;
+    }
+
+    summaryBar.textContent = "";
+    tag(summaryBar, "span", `${family} ${t("Summary:", "统计摘要：")}`, {class: "domestic-summary-label"});
+    tag(summaryBar, "span", `${t("Good", "正常")}: ${good}`, {class: "dom-good"});
+    tag(summaryBar, "span", `${t("Fair", "一般")}: ${warn}`, {class: "dom-warn"});
+    tag(summaryBar, "span", `${t("Poor", "异常")}: ${bad}`, {class: "dom-bad"});
+
+    scroll.textContent = "";
+    scroll.setAttribute("aria-label", family);
+    const table = tag(scroll, "table", null, {class: "domestic-table"});
+    const thead = tag(table, "thead");
+
+    const topRow = tag(thead, "tr");
+    tag(topRow, "th", t("Overview", "三网概览"), {class: "col-region", rowspan: "2", scope: "col"});
+    carriers.forEach((carrier, idx) => {
+      if (idx > 0) tag(topRow, "th", "/", {class: "col-sep", rowspan: "2", "aria-hidden": "true"});
+      tag(topRow, "th", t(carrierNames[carrier], carrier), {colspan: "3", scope: "colgroup"});
+    });
+
+    const subRow = tag(thead, "tr", null, {class: "subhead"});
+    carriers.forEach(() => {
+      tag(subRow, "th", "P50");
+      tag(subRow, "th", "P99");
+      tag(subRow, "th", t("OK", "成功"));
+    });
+
+    const tbody = tag(table, "tbody");
     for (const region of regionList) {
-      const row=tag(tbody,"tr");
-      tag(row,"th",t(regionNames[region]||region,region),{scope:"row"});
-      for (const carrier of carriers) {
-        const item=data.series.find(s=>s.family===family&&s.region===region&&s.carrier===carrier);
-        const cell=tag(row,"td",null,{"data-state":!item?"missing":!item.completed?"failed":item.completed===item.attempted?"ok":"partial"});
-        if (!item) { tag(cell,"small",t("Not listed","未提供")); continue; }
-        const label=item.completed?[item.median,item.p95,item.p99].map(v=>display(v)).join(" / "):t("Unreachable","不可达");
-        tag(cell,"strong",label,{title:item.target});
-        tag(cell,"small",`${t("Success","成功")} ${item.completed}/${item.attempted}`);
+      const isOpen = openRegion === region;
+      const tr = tag(tbody, "tr", null, {class: `region-row${isOpen ? " is-open" : ""}`});
+      tr.addEventListener("click", () => {
+        openRegion = (openRegion === region) ? null : region;
+        renderFamily(activeFamily);
+      });
+      tag(tr, "th", t(regionNames[region] || region, region), {scope: "row"});
+
+      const rowItems = {};
+      carriers.forEach((carrier, idx) => {
+        if (idx > 0) tag(tr, "td", "/", {class: "col-sep", "aria-hidden": "true"});
+        const item = famSeries.find(s => s.region === region && s.carrier === carrier);
+        rowItems[carrier] = item;
+        if (!item) {
+          tag(tr, "td", "—", {class: "dom-muted", colspan: "3", style: "text-align:center"});
+          return;
+        }
+        const tip = item.completed
+          ? `${item.target} · P50 ${display(item.median, " ms")} / P95 ${display(item.p95, " ms")} / P99 ${display(item.p99, " ms")} · ${t("Success", "成功")} ${item.completed}/${item.attempted}`
+          : `${item.target} · ${t("Unreachable", "不可达")} (0/${item.attempted})`;
+        if (!item.completed) {
+          tag(tr, "td", t("Fail", "不可达"), {class: "cell-p50 dom-bad", title: tip});
+          tag(tr, "td", "—", {class: "cell-p99 dom-muted", title: tip});
+          tag(tr, "td", `0/${item.attempted}`, {class: "cell-rate dom-bad", title: tip});
+        } else {
+          tag(tr, "td", fmtMs(item.median), {class: `cell-p50 ${msTone(item.median)}`, title: tip});
+          tag(tr, "td", fmtMs(item.p99), {class: `cell-p99 ${msTone(item.p99)}`, title: tip});
+          tag(tr, "td", `${item.completed}/${item.attempted}`, {class: `cell-rate ${rateTone(item)}`, title: tip});
+        }
+      });
+
+      if (isOpen) {
+        const dTr = tag(tbody, "tr", null, {class: "detail-row"});
+        const dTd = tag(dTr, "td", null, {colspan: "12"});
+        const grid = tag(dTd, "div", null, {class: "detail-grid"});
+        for (const carrier of carriers) {
+          const item = rowItems[carrier];
+          const card = tag(grid, "div", null, {class: "detail-card"});
+          tag(card, "strong", `${t(regionNames[region] || region, region)} · ${t(carrierNames[carrier], carrier)}`);
+          if (!item) {
+            tag(card, "span", t("Not listed", "未提供节点"), {class: "dom-muted"});
+          } else if (!item.completed) {
+            tag(card, "span", `${t("Unreachable", "不可达")} · ${item.completed}/${item.attempted}`, {class: "dom-bad"});
+            tag(card, "span", item.target, {class: "dom-muted"});
+          } else {
+            tag(card, "span", `P50 ${display(item.median, " ms")} · P95 ${display(item.p95, " ms")} · P99 ${display(item.p99, " ms")}`);
+            tag(card, "span", `${t("Connect OK", "建连成功")} ${item.completed}/${item.attempted} · ${item.target}`, {class: "dom-muted"});
+          }
+        }
       }
     }
   }
+
+  if (fams.length > 1) {
+    const tabBtns = [];
+    for (const fam of fams) {
+      const btn = tag(tabsWrap, "button", fam, {
+        type: "button",
+        class: `filter-chip${fam === activeFamily ? " is-active" : ""}`,
+      });
+      btn.addEventListener("click", () => {
+        openRegion = null;
+        for (const b of tabBtns) b.btn.classList.toggle("is-active", b.fam === fam);
+        renderFamily(fam);
+      });
+      tabBtns.push({fam, btn});
+    }
+  }
+
+  renderFamily(activeFamily);
+
+  const legend = tag(board, "div", null, {class: "domestic-legend"});
+  for (const [tone, label] of [
+    ["good", t("Good: 100% OK / ≤150ms", "正常：全成功 / ≤150ms")],
+    ["warn", t("Fair: partial fail / 151–240ms", "一般：部分失败 / 151–240ms")],
+    ["bad", t("Poor: unreachable / >240ms", "异常：不可达 / >240ms")],
+  ]) {
+    const el = tag(legend, "span", null, {class: "dom-legend-item"});
+    tag(el, "span", null, {class: `dom-dot ${tone}`, "aria-hidden": "true"});
+    tag(el, "span", label);
+  }
+  tag(board, "p", t(
+    "Small-sample percentiles are descriptive only. Unreachable may reflect local routing or firewall rules.",
+    "少量样本百分位仅供参考；不可达可能由本地路由或防火墙造成，不代表 IP 丢包率。"
+  ), {class: "domestic-note"});
 } else {
 const speedOnly = data.bandwidth.length !== 0 && data.series.length === 0;
 const timelineNote = document.getElementById("timeline-note");
