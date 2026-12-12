@@ -1357,6 +1357,10 @@ def save_client_outputs(args: argparse.Namespace, document: Dict[str, Any]) -> N
             if paths[key]:
                 print("{} saved: {}".format(label, paths[key]))
 
+    if paths["json_file"] or paths["csv"]:
+        print("Privacy: raw JSON/CSV files may contain full IP addresses. "
+              "Share the masked HTML/SVG or an online report link instead.", file=sys.stderr)
+
 
 def run_client(args: argparse.Namespace) -> int:
     executable = find_iperf() if args.profile != "quality" else None
