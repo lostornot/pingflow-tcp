@@ -1,4 +1,6 @@
 import hashlib
+import contextlib
+import io
 import http.server
 import json
 import os
@@ -458,6 +460,35 @@ class QuickModeTests(unittest.TestCase):
         unavailable.assert_called_once()
         self.assertFalse(decide(no_upload=False, yes=False, prompt_fn=lambda _: "n"))
         self.assertTrue(decide(no_upload=False, yes=False, prompt_fn=lambda _: ""))
+
+    def test_domestic_sharing_prompt_and_link_only_completion(self):
+        prompt = Mock(return_value="")
+        self.assertTrue(self.mod["decide_probe_upload"](False, False, prompt_fn=prompt))
+        self.assertIn("生成在线分享链接需要上传脱敏测试结果", prompt.call_args.args[0])
+        run = self.mod["run_domestic_probe"]
+        args = self.mod["build_probe_parser"]().parse_args(["--probe", "-4", "-y"])
+        item = {"region": "北京", "carrier": "电信", "family": "IPv4",
+                "median": 20, "p95": 20, "p99": 20, "completed": 1, "attempted": 1}
+        link = "https://example.test/r/report"
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = os.getcwd()
+            try:
+                os.chdir(directory)
+                with patch.dict(run.__globals__, {
+                    "load_domestic_nodes": Mock(return_value=[("北京", "电信", "IPv4", "127.0.0.1", 80)]),
+                    "probe_domestic_target": Mock(return_value=item),
+                    "upload_public_report": Mock(return_value=link),
+                }), contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(run(args), 0)
+                output = out.getvalue()
+                self.assertTrue(output.strip().endswith("报告链接：" + link))
+                self.assertEqual(output.count(link), 1)
+                self.assertNotIn("TcpQuality", output)
+                self.assertNotIn("NodeSeek", output)
+                self.assertNotIn("本地脱敏数据：", output)
+                self.assertEqual(len(list(Path(directory).glob("pingflow-domestic-*.json"))), 1)
+            finally:
+                os.chdir(cwd)
 
     def test_keepalive_probe_against_local_http_server(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), KeepAliveHandler)
