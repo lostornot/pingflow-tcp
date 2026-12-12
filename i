@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-DOWNLOAD_BASE="${PINGFLOW_DOWNLOAD_BASE:-${PINGFLOW_CDN_BASE:-https://raw.githubusercontent.com/lostornot/pingflow-tcp/136f0edc5003f2c583f8190e26de070d26079002}}"
-EXPECTED_SHA256="d436838214c3e820ad1e3e1c56cae43d51e60081a200f62fd1b5c5bdae9c5fdf"
+DOWNLOAD_BASE="${PINGFLOW_DOWNLOAD_BASE:-${PINGFLOW_CDN_BASE:-https://raw.githubusercontent.com/lostornot/pingflow-tcp/dafb60c1e316bc6a25e0bcb42cfcda16dd4adbae}}"
+EXPECTED_SHA256="d3cd6d36beccc1b2de37329f8e97267949c50d2ee3e21857b8dda2edf2401a1e"
 EXPECTED_QUICK_SHA256="75928a306eae8e3792be55e34c9df16ff75331b765d2b308ea3ada0442a9294b"
 
 if [ "${1:-}" = "--run" ]; then
